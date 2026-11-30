@@ -7,16 +7,34 @@ from app.routers.quizzes import router as quizzes_router
 from app.routers.attendance import router as attendance_router
 from app.routers import reviews
 from app.routers import coins
+from fastapi.middleware.cors import CORSMiddleware
+from app.routers import shop
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="똑똑하마 API", swagger_ui_parameters={
+app = FastAPI(
+    title="똑똑하마 API",
+    swagger_ui_parameters={
         "persistAuthorization": True
-    })
+    }
+)
+
+# CORS 설정
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+        "http://localhost:5173",
+    ],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.include_router(quizzes_router)
 app.include_router(attendance_router)
 app.include_router(reviews.router)
 app.include_router(coins.router)
+app.include_router(shop.router)
 
 
 @app.get("/")
