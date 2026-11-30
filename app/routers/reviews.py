@@ -8,6 +8,7 @@ from app.core.security import get_current_user
 from app.db.supabase import supabase
 from app.schemas.review import ReviewDueResponse
 from datetime import datetime, timezone
+from app.services.coin_service import grant_coins
 
 from app.schemas.review import (
     ReviewDueResponse,
@@ -235,6 +236,13 @@ def submit_review(
                 detail="복습 진행 상태가 변경되었습니다."
             )
 
+        # 복습 정답 보상 지급
+        review_reward = grant_coins(
+            user_id=user_id,
+            reason="review_correct",
+            reference_id=str(review_id)
+        )
+
         # 10. 정답 결과 반환
         return {
             "review_id": review_id,
@@ -243,8 +251,11 @@ def submit_review(
             "status": "completed",
             "correct_answer": correct_answer,
             "explanation": quiz["explanation"],
+            "earned_coins": review_reward,
             "message": "복습을 완료했습니다!"
         }
+
+    
 
     except HTTPException:
         raise

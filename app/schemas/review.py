@@ -45,3 +45,4 @@ class ReviewSubmitResponse(BaseModel):
     correct_answer: str | None = None
     explanation: str
     message: str
+    earned_coins: int = 0
