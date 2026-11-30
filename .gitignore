@@ -34,3 +34,4 @@ openapi.json
 /change_password.py
 /reset_password.py
 /resend_confirmation.py
+/test_concurrent_quiz.py

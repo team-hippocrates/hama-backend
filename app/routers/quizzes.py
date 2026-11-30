@@ -42,103 +42,61 @@ def get_next_quiz(
     user_id = str(user.id)
 
     try:
-        # 1. 사용자의 모든 퀴즈 진행 기록 조회
-        progress_response = (
-            supabase.table("user_quiz_progress")
-            .select("quiz_id, status")
-            .eq("user_id", user_id)
-            .execute()
-        )
+        # 1. DB에서 퀴즈 한 개 조회
+        response = supabase.rpc(
+            "get_next_quiz",
+            {
+                "p_user_id": user_id,
+                "p_type": type
+            }
+        ).execute()
 
-        progress_list = progress_response.data or []
+        result = response.data
+        status = result["status"]
 
-        completed_ids = set()
-        active_quiz_id = None
-
-        for progress in progress_list:
-            if progress["status"] == "completed":
-                completed_ids.add(progress["quiz_id"])
-
-            elif progress["status"] == "in_progress":
-                active_quiz_id = progress["quiz_id"]
-
-        # 2. 이미 진행 중인 문제가 있다면 먼저 확인
-        if active_quiz_id is not None:
-            active_response = (
-                supabase.table("quizzes")
-                .select("id, category_id, type, question")
-                .eq("id", active_quiz_id)
-                .execute()
+        # 2. 잘못된 퀴즈 유형
+        if status == "invalid_type":
+            raise HTTPException(
+                status_code=422,
+                detail="지원하지 않는 퀴즈 유형입니다."
             )
 
-            active_quizzes = active_response.data or []
-
-            if not active_quizzes:
-                raise HTTPException(
-                    status_code=409,
-                    detail="진행 중인 퀴즈 정보를 찾을 수 없습니다."
-                )
-
-            active_quiz = active_quizzes[0]
-
-            # 다른 유형의 퀴즈는 시작할 수 없음
-            if active_quiz["type"] != type:
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "message": "진행 중인 퀴즈를 먼저 완료해 주세요.",
-                        "active_quiz_id": active_quiz_id,
-                        "active_quiz_type": active_quiz["type"]
-                    }
-                )
-
-            selected_quiz = active_quiz
-
-        else:
-            # 3. 진행 중인 문제가 없으면 새로운 퀴즈 선택
-            quiz_response = (
-                supabase.table("quizzes")
-                .select("id, category_id, type, question")
-                .eq("type", type)
-                .eq("verification_status", "verified")
-                .order("id")
-                .execute()
+        # 3. 진행 중인 퀴즈 정보가 없는 경우
+        if status == "active_not_found":
+            raise HTTPException(
+                status_code=409,
+                detail="진행 중인 퀴즈 정보를 찾을 수 없습니다."
             )
 
-            quizzes = quiz_response.data or []
-            selected_quiz = None
-
-            for quiz in quizzes:
-                if quiz["id"] not in completed_ids:
-                    selected_quiz = quiz
-                    break
-
-            if selected_quiz is None:
-                raise HTTPException(
-                    status_code=404,
-                    detail="풀 수 있는 퀴즈가 없습니다."
-                )
-
-            # 4. 새 퀴즈의 진행 기록 저장
-            supabase.table("user_quiz_progress").insert({
-                "user_id": user_id,
-                "quiz_id": selected_quiz["id"],
-                "status": "in_progress"
-            }).execute()
-
-        # 5. 객관식 문제라면 보기 조회
-        if selected_quiz["type"] == "multiple_choice":
-            options_response = (
-                supabase.table("quiz_options")
-                .select("option_key, content")
-                .eq("quiz_id", selected_quiz["id"])
-                .order("option_key")
-                .execute()
+        # 4. 진행 중인 퀴즈와 요청 유형이 다른 경우
+        if status == "type_conflict":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "진행 중인 퀴즈를 먼저 완료해 주세요.",
+                    "active_quiz_id": result["active_quiz_id"],
+                    "active_quiz_type": result["active_quiz_type"]
+                }
             )
 
-            selected_quiz["options"] = options_response.data or []
+        # 5. 풀 수 있는 퀴즈가 없는 경우
+        if status == "not_found":
+            raise HTTPException(
+                status_code=404,
+                detail="풀 수 있는 퀴즈가 없습니다."
+            )
 
-        return {"quiz": selected_quiz}
+        # 6. 예상하지 못한 RPC 응답
+        if status != "success":
+            raise HTTPException(
+                status_code=500,
+                detail="퀴즈 조회 중 오류가 발생했습니다."
+            )
+
+        # 7. 기존 응답 형식 유지
+        return {
+            "quiz": result["quiz"]
+        }
 
     except HTTPException:
         raise
