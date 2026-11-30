@@ -1,13 +1,36 @@
 # 환경변수 (API Key 등)
 .env
 .env.*
+!.env.example
 
 # Python
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
 
+# macOS
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
+
+# 압축 파일
 app.zip
-DS.store
-uv.lock
+
+# 자동 생성 파일
 openapi.json
+
+# 웹페이지 저장 파일
+똑똑하마_files/
+
+# 로컬 테스트 스크립트
+/test_login.py
+/test_signup.py
+/reset_test_password.py
+
+/change_password.py
+/reset_password.py
+/resend_confirmation.py
