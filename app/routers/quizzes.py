@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from app.services.review_service import create_review_schedules
 import traceback
+from app.services.coin_service import grant_coins
 
 logger = logging.getLogger(__name__)
 
@@ -279,13 +280,34 @@ def submit_quiz(
             first_correct_at=first_correct_at
         )
 
-        # 10. 정답 결과 반환
+        # 10. 퀴즈 정답 보상
+        quiz_reward = grant_coins(
+            user_id=user_id,
+            reason="quiz_correct",
+            reference_id=str(quiz_id)
+        )
+
+        # 11. 출석 보상
+        attendance_date = first_correct_at.astimezone(
+            ZoneInfo("Asia/Seoul")
+        ).date().isoformat()
+
+        attendance_reward = grant_coins(
+            user_id=user_id,
+            reason="attendance",
+            reference_id=attendance_date
+        )
+
+       # 12. 정답 결과 반환
         return {
             "quiz_id": quiz_id,
             "is_correct": True,
             "status": "completed",
             "correct_answer": correct_answer,
             "explanation": quiz["explanation"],
+            "earned_coins": quiz_reward + attendance_reward,
+            "quiz_reward": quiz_reward,
+            "attendance_reward": attendance_reward,
             "message": "정답입니다!"
         }
 

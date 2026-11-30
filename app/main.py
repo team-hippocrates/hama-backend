@@ -6,13 +6,17 @@ from app.core.security import get_current_user
 from app.routers.quizzes import router as quizzes_router
 from app.routers.attendance import router as attendance_router
 from app.routers import reviews
+from app.routers import coins
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="똑똑하마 API")
+app = FastAPI(title="똑똑하마 API", swagger_ui_parameters={
+        "persistAuthorization": True
+    })
 app.include_router(quizzes_router)
 app.include_router(attendance_router)
 app.include_router(reviews.router)
+app.include_router(coins.router)
 
 
 @app.get("/")
