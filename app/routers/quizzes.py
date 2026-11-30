@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from app.core.security import get_current_user
 from app.db.supabase import supabase
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from app.services.review_service import create_review_schedules
@@ -34,9 +34,27 @@ def record_attendance(user_id: str):
         ignore_duplicates=True
     ).execute()
 
-@router.get("/next")
+@router.get(
+    "/next",
+    summary="다음 퀴즈 문제 조회",
+    description=(
+        "사용자가 풀 다음 퀴즈 문제를 조회합니다.\n\n"
+        "- 로그인한 사용자만 조회할 수 있습니다.\n"
+        "- ox 또는 multiple_choice 유형을 선택할 수 있습니다.\n"
+        "- 문제 유형의 기본값은 ox입니다.\n"
+        "- 검증이 완료된 문제만 새롭게 제공합니다.\n"
+        "- 이미 완료한 문제는 출제하지 않습니다.\n"
+        "- 진행 중인 문제가 있다면 해당 문제를 반환합니다.\n"
+        "- 진행 중인 문제와 다른 유형을 요청하면 409 오류를 반환합니다.\n"
+        "- 객관식 문제는 선택지를 함께 반환합니다.\n"
+        "- 정답과 해설은 반환하지 않습니다."
+    )
+)
 def get_next_quiz(
-    type: Literal["ox", "multiple_choice"] = Query("ox"),
+    type: Literal["ox", "multiple_choice"] = Query(
+        default="ox",
+        description="조회할 퀴즈 유형 (ox: OX 퀴즈, multiple_choice: 객관식 퀴즈)"
+    ),
     user=Depends(get_current_user)
 ):
     user_id = str(user.id)
@@ -111,12 +129,28 @@ def get_next_quiz(
 
 # 정답 제출 요청 데이터
 class QuizSubmitRequest(BaseModel):
-    answer: str
+    answer: str = Field(
+        description="사용자가 선택한 답안 (O, X 또는 A, B, C, D)"
+    )
 
-
-
-
-@router.post("/{quiz_id}/submit")
+@router.post(
+    "/{quiz_id}/submit",
+    summary="퀴즈 답안 제출 및 채점",
+    description=(
+        "사용자가 제출한 퀴즈 답안을 채점하고 결과를 반환합니다.\n\n"
+        "- 로그인한 사용자만 답안을 제출할 수 있습니다.\n"
+        "- OX 퀴즈는 O 또는 X를 제출합니다.\n"
+        "- 객관식 퀴즈는 A, B, C, D 중 하나를 제출합니다.\n"
+        "- 오답일 경우 정답을 공개하지 않고 힌트를 제공합니다.\n"
+        "- 오답일 경우 동일한 문제에 다시 도전해야 합니다.\n"
+        "- 정답일 경우 정답과 해설을 반환합니다.\n"
+        "- 정답일 경우 퀴즈 상태를 completed로 변경합니다.\n"
+        "- 정답 시 1코인을 지급합니다.\n"
+        "- 하루 최초 일반 퀴즈 정답 시 출석 처리 및 5코인을 추가 지급합니다.\n"
+        "- 최초 정답일을 기준으로 복습 일정을 생성합니다.\n"
+        "- 이미 완료한 문제는 다시 제출할 수 없습니다."
+    )
+)
 def submit_quiz(
     quiz_id: int,
     request: QuizSubmitRequest,
@@ -283,7 +317,17 @@ def submit_quiz(
 
 
 # 퀴즈 유형 조회
-@router.get("/types")
+@router.get(
+    "/types",
+    summary="지원하는 문제 유형 목록 조회",
+    description=(
+        "서비스에서 지원하는 퀴즈 문제 유형 목록을 조회합니다.\n\n"
+        "- 로그인하지 않아도 조회할 수 있습니다.\n"
+        "- ox: OX 퀴즈\n"
+        "- multiple_choice: 객관식 퀴즈\n"
+        "- 각 문제 유형의 식별값과 이름을 반환합니다."
+    )
+)
 def get_quiz_types():
     return {
         "types": [
