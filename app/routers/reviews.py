@@ -2,13 +2,14 @@ import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path
 
 from app.core.security import get_current_user
 from app.db.supabase import supabase
 from app.schemas.review import ReviewDueResponse
 from datetime import datetime, timezone
 from app.services.coin_service import grant_coins
+
 
 from app.schemas.review import (
     ReviewDueResponse,
@@ -25,7 +26,22 @@ router = APIRouter(
 )
 
 
-@router.get("/due", response_model=ReviewDueResponse)
+@router.get(
+    "/due",
+    response_model=ReviewDueResponse,
+    summary="복습 대상 퀴즈 조회",
+    description=(
+        "현재 로그인한 사용자가 복습해야 하는 퀴즈 목록을 조회합니다.\n\n"
+        "- 로그인한 사용자만 조회할 수 있습니다.\n"
+        "- 한국 시간(Asia/Seoul)을 기준으로 복습 일정을 확인합니다.\n"
+        "- 최초 정답일 기준 0일, 3일, 7일, 14일, 30일에 복습합니다.\n"
+        "- 오늘 복습해야 하는 문제와 이전에 완료하지 못한 문제를 반환합니다.\n"
+        "- 이미 복습을 완료한 일정은 제외합니다.\n"
+        "- 객관식 문제는 선택지를 함께 반환합니다.\n"
+        "- 정답과 해설은 반환하지 않습니다.\n"
+        "- 복습할 문제가 없다면 빈 목록을 반환합니다."
+    )
+)
 def get_due_reviews(user=Depends(get_current_user)):
     user_id = str(user.id)
 
@@ -104,11 +120,31 @@ def get_due_reviews(user=Depends(get_current_user)):
 @router.post(
     "/{review_id}/submit",
     response_model=ReviewSubmitResponse,
-    response_model_exclude_none=True
+    response_model_exclude_none=True,
+    summary="복습 답안 제출 및 채점",
+    description=(
+        "사용자가 제출한 복습 퀴즈 답안을 채점하고 결과를 반환합니다.\n\n"
+        "- 로그인한 사용자만 답안을 제출할 수 있습니다.\n"
+        "- 자신의 복습 일정에 대해서만 답안을 제출할 수 있습니다.\n"
+        "- OX 퀴즈는 O 또는 X를 제출합니다.\n"
+        "- 객관식 퀴즈는 A, B, C, D 중 하나를 제출합니다.\n"
+        "- 제출한 답안과 정오답 여부를 복습 기록에 저장합니다.\n"
+        "- 오답일 경우 정답을 공개하지 않고 힌트를 제공합니다.\n"
+        "- 오답일 경우 동일한 문제에 다시 도전해야 합니다.\n"
+        "- 정답일 경우 정답과 해설을 반환합니다.\n"
+        "- 정답일 경우 해당 복습 일정을 완료 처리합니다.\n"
+        "- 복습 정답 시 1코인을 지급합니다.\n"
+        "- 정오답 여부에 따라 기존 복습 일정이 변경되지 않습니다.\n"
+        "- 이미 완료한 복습 일정은 다시 제출할 수 없습니다."
+    )
 )
+
 def submit_review(
-    review_id: int,
     request: ReviewSubmitRequest,
+    review_id: int = Path(
+        ...,
+        description="답안을 제출할 복습 일정의 고유 ID"
+    ),
     user=Depends(get_current_user)
 ):
     user_id = str(user.id)

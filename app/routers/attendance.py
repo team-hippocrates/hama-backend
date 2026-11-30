@@ -17,7 +17,22 @@ router = APIRouter(
 )
 
 
-@router.get("/me", response_model=AttendanceResponse)
+@router.get(
+    "/me",
+    response_model=AttendanceResponse,
+    summary="사용자 출석 현황 조회",
+    description=(
+        "현재 로그인한 사용자의 출석 현황을 조회합니다.\n\n"
+        "- 로그인한 사용자만 조회할 수 있습니다.\n"
+        "- 한국 시간(Asia/Seoul)을 기준으로 출석 여부를 확인합니다.\n"
+        "- 하루 최초 일반 퀴즈 정답 시 출석이 인정됩니다.\n"
+        "- 하루에 한 번만 출석이 인정됩니다.\n"
+        "- 오늘의 출석 여부를 반환합니다.\n"
+        "- 누적 출석 일수를 반환합니다.\n"
+        "- 연속 출석 일수를 반환합니다.\n"
+        "- 전체 출석 날짜 목록을 반환합니다."
+    )
+)
 def get_my_attendance(
     user=Depends(get_current_user)
 ):

@@ -1,6 +1,6 @@
 from datetime import date
 from typing import Literal
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 # 객관식 퀴즈 보기
@@ -34,7 +34,9 @@ class ReviewDueResponse(BaseModel):
 
 # 복습 답안 제출 요청
 class ReviewSubmitRequest(BaseModel):
-    answer: str
+    answer: str = Field(
+        description="사용자가 선택한 복습 답안 (O, X 또는 A, B, C, D)"
+    )
 
  # 복습 답안 제출 응답
 class ReviewSubmitResponse(BaseModel):
