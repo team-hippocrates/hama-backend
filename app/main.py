@@ -1,14 +1,16 @@
 import logging
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
 from app.db.supabase import supabase
-from fastapi import Depends
 from app.core.security import get_current_user
 from app.routers.quizzes import router as quizzes_router
 from app.routers.attendance import router as attendance_router
-from app.routers import reviews
-from app.routers import coins
+from app.routers import (
+    reviews,
+    coins,
+    shop,
+    users
+)
 from fastapi.middleware.cors import CORSMiddleware
-from app.routers import shop
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +27,7 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:3000",
         "http://localhost:5173",
+        "https://smart-hama.vercel.app"
     ],
     allow_credentials=False,
     allow_methods=["*"],
@@ -35,6 +38,7 @@ app.include_router(attendance_router)
 app.include_router(reviews.router)
 app.include_router(coins.router)
 app.include_router(shop.router)
+app.include_router(users.router)
 
 
 @app.get("/")
