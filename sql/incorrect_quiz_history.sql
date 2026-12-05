@@ -1,15 +1,18 @@
 begin;
 
-create table public.quiz_attempts (
+create table if not exists public.quiz_attempts (
     id bigint generated always as identity primary key,
     user_id uuid not null,
     quiz_id bigint not null,
-    selected_answer varchar(1) not null check (selected_answer in ('O', 'X', 'A', 'B', 'C', 'D')),
+    selected_answer varchar(10) not null,
     is_correct boolean not null,
-    submitted_at timestamptz not null default clock_timestamp(),
+    submitted_at timestamptz not null default now(),
     foreign key (user_id, quiz_id)
-        references public.user_quiz_progress (user_id, quiz_id) on delete cascade
+        references public.user_quiz_progress (user_id, quiz_id)
 );
+
+alter table public.quiz_attempts add constraint quiz_attempts_selected_answer_check
+    check (selected_answer in ('O', 'X', 'A', 'B', 'C', 'D'));
 
 create index quiz_attempts_user_quiz_idx
     on public.quiz_attempts (user_id, quiz_id, submitted_at desc, id desc);
