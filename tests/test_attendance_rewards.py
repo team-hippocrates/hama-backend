@@ -43,7 +43,7 @@ class AttendanceRewardsTest(unittest.TestCase):
             }])
         if request.url.path == "/user_quiz_progress":
             return Response(200, json=[{"status": self.status}])
-        self.assertEqual(request.url.path, "/rpc/complete_quiz")
+        self.assertEqual(request.url.path, "/rpc/record_quiz_attempt")
         self.rpc_calls.append(json.loads(request.content))
         return Response(200, content=json.dumps(self.rpc_result))
 
@@ -58,15 +58,20 @@ class AttendanceRewardsTest(unittest.TestCase):
             "correct_answer": "O", "explanation": "설명", "earned_coins": 8,
             **self.rpc_result, "message": "정답입니다!"
         })
-        self.assertEqual(self.rpc_calls, [{"p_user_id": self.user_id, "p_quiz_id": 42}])
+        self.assertEqual(self.rpc_calls, [{
+            "p_user_id": self.user_id, "p_quiz_id": 42, "p_answer": "O", "p_is_correct": True
+        }])
 
-    def test_wrong_answer_does_not_write_or_reveal_correct_answer(self):
+    def test_wrong_answer_is_recorded_without_revealing_correct_answer(self):
+        self.rpc_result = {}
         response = self.submit("X")
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.json()["is_correct"])
         self.assertEqual(response.json()["status"], "in_progress")
         self.assertNotIn("correct_answer", response.json())
-        self.assertEqual(self.rpc_calls, [])
+        self.assertEqual(self.rpc_calls, [{
+            "p_user_id": self.user_id, "p_quiz_id": 42, "p_answer": "X", "p_is_correct": False
+        }])
 
     def test_completed_quiz_returns_409(self):
         self.status = "completed"
