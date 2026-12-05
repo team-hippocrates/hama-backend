@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from app.core.security import get_current_user
 from app.db.supabase import supabase
 from app.schemas.item import UserItemListResponse
+from app.schemas.profile import ProfileResponse, ProfileUpdateRequest
 
 
 logger = logging.getLogger(__name__)
@@ -13,6 +14,34 @@ router = APIRouter(
     prefix="/api/v1/users",
     tags=["Users"]
 )
+
+
+@router.patch(
+    "/me/profile",
+    response_model=ProfileResponse,
+    summary="내 프로필 수정",
+    description="로그인한 사용자의 이름과 닉네임 중 요청에 포함된 항목을 수정합니다.",
+    responses={404: {"description": "사용자 프로필을 찾을 수 없음"}}
+)
+def update_my_profile(request: ProfileUpdateRequest, user=Depends(get_current_user)):
+    user_id = str(user.id)
+
+    try:
+        response = (
+            supabase.table("profiles")
+            .update(request.model_dump(exclude_unset=True))
+            .eq("id", user_id)
+            .select("id, name, nickname, birth_date, created_at")
+            .execute()
+        )
+    except Exception:
+        logger.exception("사용자 프로필 수정 실패")
+        raise HTTPException(status_code=500, detail="프로필을 수정하지 못했습니다.")
+
+    if not response.data:
+        raise HTTPException(status_code=404, detail="사용자 프로필을 찾을 수 없습니다.")
+
+    return {"id": user_id, "email": user.email, "profile": response.data[0]}
 
 
 # 사용자 보유 아이템 조회 API
