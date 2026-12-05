@@ -2,10 +2,11 @@ import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Path
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from app.core.security import get_current_user
 from app.db.supabase import supabase
+from app.schemas.quiz import QuizDifficulty
 from app.schemas.review import (
     ReviewDueResponse,
     ReviewSubmitRequest,
@@ -32,76 +33,21 @@ router = APIRouter(
         "- 최초 정답일 기준 0일, 3일, 7일, 14일, 30일에 복습합니다.\n"
         "- 오늘 복습해야 하는 문제와 이전에 완료하지 못한 문제를 반환합니다.\n"
         "- 이미 복습을 완료한 일정은 제외합니다.\n"
+        "- 난이도(easy, medium, hard)로 복습 대상을 필터링할 수 있습니다.\n"
         "- 객관식 문제는 선택지를 함께 반환합니다.\n"
         "- 정답과 해설은 반환하지 않습니다.\n"
         "- 복습할 문제가 없다면 빈 목록을 반환합니다."
     )
 )
-def get_due_reviews(user=Depends(get_current_user)):
-    user_id = str(user.id)
-
-    today = datetime.now(
-        ZoneInfo("Asia/Seoul")
-    ).date().isoformat()
-
+def get_due_reviews(
+    difficulty: QuizDifficulty | None = Query(default=None, description="복습 문제의 난이도"),
+    user=Depends(get_current_user)
+):
     try:
-        # 1. 오늘까지 예정된 미완료 복습 일정 조회
-        response = (
-            supabase.table("review_schedules")
-            .select("id, quiz_id, review_day, due_date")
-            .eq("user_id", user_id)
-            .lte("due_date", today)
-            .is_("completed_at", "null")
-            .order("due_date")
-            .order("id")
-            .execute()
-        )
-
-        schedules = response.data or []
-        reviews = []
-
-        # 2. 복습 일정에 해당하는 퀴즈 조회
-        for schedule in schedules:
-            quiz_response = (
-                supabase.table("quizzes")
-                .select("id, category_id, type, question")
-                .eq("id", schedule["quiz_id"])
-                .execute()
-            )
-
-            quizzes = quiz_response.data or []
-
-            if not quizzes:
-                continue
-
-            quiz = quizzes[0]
-            quiz["options"] = []
-
-            # 3. 객관식 퀴즈라면 보기 조회
-            if quiz["type"] == "multiple_choice":
-                options_response = (
-                    supabase.table("quiz_options")
-                    .select("option_key, content")
-                    .eq("quiz_id", quiz["id"])
-                    .order("option_key")
-                    .execute()
-                )
-
-                quiz["options"] = options_response.data or []
-
-            # 4. 복습 목록에 추가
-            reviews.append({
-                "review_id": schedule["id"],
-                "review_day": schedule["review_day"],
-                "due_date": schedule["due_date"],
-                "quiz": quiz
-            })
-
-        # 5. 복습 목록 반환
-        return {
-            "total": len(reviews),
-            "reviews": reviews
-        }
+        return supabase.rpc(
+            "get_due_reviews",
+            {"p_user_id": str(user.id), "p_difficulty": difficulty}
+        ).execute().data
 
     except Exception:
         logger.exception("복습 대상 조회 중 오류 발생")
