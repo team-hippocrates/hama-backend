@@ -19,9 +19,14 @@ create table attendance (
   user_id uuid references profiles, attendance_date date, unique(user_id, attendance_date)
 );
 create table review_schedules (
-  user_id uuid, quiz_id bigint, review_day smallint, due_date date,
+  id bigint generated always as identity primary key,
+  user_id uuid, quiz_id bigint, review_day smallint, due_date date, completed_at timestamptz,
   foreign key(user_id, quiz_id) references user_quiz_progress,
   unique(user_id, quiz_id, review_day), check(review_day in (0, 3, 7, 14, 30))
+);
+create table review_attempts (
+  id bigint generated always as identity primary key, review_schedule_id bigint references review_schedules,
+  selected_answer varchar not null, is_correct boolean not null, submitted_at timestamptz not null
 );
 create table coin_wallets (user_id uuid primary key references profiles, balance int, updated_at timestamptz);
 create table coin_transactions (
@@ -44,8 +49,11 @@ grant select on attendance_test_cases to service_role;
 `);
   await db.exec(readFileSync('sql/attendance_rewards.sql', 'utf8'));
   await db.exec(readFileSync('sql/attendance_rewards.sql', 'utf8'));
+  await db.exec(readFileSync('sql/review_schedule_reset.sql', 'utf8'));
   await db.exec('set role service_role');
   await db.exec(readFileSync('tests/attendance_rewards.sql', 'utf8'));
+  await db.exec(readFileSync('tests/review_schedule_reset.sql', 'utf8'));
+  console.log('PostgreSQL: review dates, preserved attempts, stage eligibility and coin deduplication passed');
   await db.exec(`
 reset role;
 do \$\$
@@ -82,5 +90,5 @@ end;
 
 run().catch((error) => {
   console.error(error.message);
-  process.exitCode = 1;
+  process.exit(1);
 });
