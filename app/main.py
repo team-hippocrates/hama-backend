@@ -74,7 +74,7 @@ def db_test():
 def get_my_profile(user=Depends(get_current_user)):
     response = (
         supabase.table("profiles")
-        .select("id, nickname, created_at")
+        .select("id, name, nickname, birth_date, created_at")
         .eq("id", str(user.id))
         .single()
         .execute()
