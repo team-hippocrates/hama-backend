@@ -2,6 +2,8 @@ from datetime import date
 from typing import Literal
 from pydantic import BaseModel, Field
 
+from app.schemas.quiz import QuizDifficulty
+
 
 # 객관식 퀴즈 보기
 class ReviewOption(BaseModel):
@@ -13,6 +15,8 @@ class ReviewOption(BaseModel):
 class ReviewQuiz(BaseModel):
     id: int
     category_id: int | None = None
+    category_name: str | None = None
+    difficulty: QuizDifficulty | None = None
     type: Literal["ox", "multiple_choice"]
     question: str
     options: list[ReviewOption] = []

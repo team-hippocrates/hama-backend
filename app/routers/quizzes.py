@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from app.core.security import get_current_user
 from app.db.supabase import supabase
+from app.schemas.quiz import QuizDifficulty
 from pydantic import BaseModel, Field
 from app.services.attendance_service import complete_quiz
 
@@ -26,6 +27,7 @@ router = APIRouter(
         "- 문제 유형의 기본값은 ox입니다.\n"
         "- 검증이 완료된 문제만 새롭게 제공합니다.\n"
         "- 이미 완료한 문제는 출제하지 않습니다.\n"
+        "- 난이도(easy, medium, hard)는 새 문제를 고를 때 적용합니다.\n"
         "- 진행 중인 문제가 있다면 해당 문제를 반환합니다.\n"
         "- 진행 중인 문제와 다른 유형을 요청하면 409 오류를 반환합니다.\n"
         "- 객관식 문제는 선택지를 함께 반환합니다.\n"
@@ -37,6 +39,7 @@ def get_next_quiz(
         default="ox",
         description="조회할 퀴즈 유형 (ox: OX 퀴즈, multiple_choice: 객관식 퀴즈)"
     ),
+    difficulty: QuizDifficulty | None = Query(default=None, description="새 문제의 난이도"),
     user=Depends(get_current_user)
 ):
     user_id = str(user.id)
@@ -44,17 +47,21 @@ def get_next_quiz(
     try:
         # 1. DB에서 퀴즈 한 개 조회
         response = supabase.rpc(
-            "get_next_quiz",
+            "get_next_quiz_filtered",
             {
                 "p_user_id": user_id,
-                "p_type": type
+                "p_type": type,
+                "p_difficulty": difficulty
             }
         ).execute()
 
         result = response.data
         status = result["status"]
 
-        # 2. 잘못된 퀴즈 유형
+        # 2. 잘못된 퀴즈 유형 또는 난이도
+        if status == "invalid_difficulty":
+            raise HTTPException(status_code=422, detail="지원하지 않는 난이도입니다.")
+
         if status == "invalid_type":
             raise HTTPException(
                 status_code=422,
@@ -107,6 +114,29 @@ def get_next_quiz(
             status_code=500,
             detail="퀴즈 조회 중 오류가 발생했습니다."
         )
+
+
+@router.get("/categories", summary="퀴즈 분야 목록 조회")
+def get_quiz_categories():
+    try:
+        categories = supabase.table("quiz_categories").select("id, name").order("id").execute()
+        return {"categories": categories.data}
+    except Exception:
+        logger.exception("퀴즈 분야 조회 중 오류 발생")
+        raise HTTPException(status_code=500, detail="퀴즈 분야 조회에 실패했습니다.")
+
+
+@router.get(
+    "/active",
+    summary="진행 중인 퀴즈 조회",
+    description="현재 사용자의 진행 중인 문제를 반환합니다. 진행 중인 문제가 없으면 quiz는 null입니다."
+)
+def get_active_quiz(user=Depends(get_current_user)):
+    try:
+        return supabase.rpc("get_active_quiz", {"p_user_id": str(user.id)}).execute().data
+    except Exception:
+        logger.exception("진행 중인 퀴즈 조회 중 오류 발생")
+        raise HTTPException(status_code=500, detail="진행 중인 퀴즈 조회에 실패했습니다.")
 
 
 # 정답 제출 요청 데이터

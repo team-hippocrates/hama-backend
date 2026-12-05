@@ -8,7 +8,12 @@ async function run() {
   await db.exec(`
 create role anon; create role authenticated; create role service_role;
 create table profiles (id uuid primary key);
-create table quizzes (id bigint primary key);
+create table quiz_categories (id bigint primary key, name varchar not null);
+create table quizzes (
+  id bigint primary key, category_id bigint references quiz_categories, type varchar,
+  question text, difficulty varchar, verification_status varchar
+);
+create table quiz_options (quiz_id bigint references quizzes, option_key varchar, content text);
 create table user_quiz_progress (
   user_id uuid references profiles, quiz_id bigint references quizzes, status text,
   first_correct_at timestamptz, primary key(user_id, quiz_id),
@@ -50,9 +55,12 @@ grant select on attendance_test_cases to service_role;
   await db.exec(readFileSync('sql/attendance_rewards.sql', 'utf8'));
   await db.exec(readFileSync('sql/attendance_rewards.sql', 'utf8'));
   await db.exec(readFileSync('sql/review_schedule_reset.sql', 'utf8'));
+  await db.exec(readFileSync('sql/quiz_api_metadata.sql', 'utf8'));
   await db.exec('set role service_role');
   await db.exec(readFileSync('tests/attendance_rewards.sql', 'utf8'));
   await db.exec(readFileSync('tests/review_schedule_reset.sql', 'utf8'));
+  await db.exec(readFileSync('tests/quiz_api_metadata.sql', 'utf8'));
+  console.log('PostgreSQL: quiz filters, metadata, active quiz and due reviews passed');
   console.log('PostgreSQL: review dates, preserved attempts, stage eligibility and coin deduplication passed');
   await db.exec(`
 reset role;
