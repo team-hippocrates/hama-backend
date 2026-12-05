@@ -24,6 +24,8 @@ class CoinTransactionResponse(BaseModel):
     reason: Literal[
         "quiz_correct",
         "attendance",
+        "attendance_7_days",
+        "attendance_30_days",
         "review_correct",
         "shop_purchase"
     ] = Field(

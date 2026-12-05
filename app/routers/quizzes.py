@@ -6,11 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.core.security import get_current_user
 from app.db.supabase import supabase
 from pydantic import BaseModel, Field
-from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
-from app.services.review_service import create_review_schedules
-import traceback
-from app.services.coin_service import grant_coins
+from app.services.attendance_service import complete_quiz
 
 logger = logging.getLogger(__name__)
 
@@ -18,21 +14,7 @@ router = APIRouter(
     prefix="/api/v1/quizzes",
     tags=["Quizzes"]
 )
-def record_attendance(user_id: str):
-    # 한국 시간 기준 오늘 날짜
-    today = datetime.now(
-        ZoneInfo("Asia/Seoul")
-    ).date().isoformat()
 
-    # 출석 기록 저장
-    supabase.table("attendance").upsert(
-        {
-            "user_id": user_id,
-            "attendance_date": today
-        },
-        on_conflict="user_id,attendance_date",
-        ignore_duplicates=True
-    ).execute()
 
 @router.get(
     "/next",
@@ -146,7 +128,10 @@ class QuizSubmitRequest(BaseModel):
         "- 정답일 경우 정답과 해설을 반환합니다.\n"
         "- 정답일 경우 퀴즈 상태를 completed로 변경합니다.\n"
         "- 정답 시 1코인을 지급합니다.\n"
-        "- 하루 최초 일반 퀴즈 정답 시 출석 처리 및 5코인을 추가 지급합니다.\n"
+        "- 하루 최초 일반 퀴즈 정답 시 출석 처리 및 2코인을 추가 지급합니다.\n"
+        "- 7일 연속 출석 달성 시 5코인을 추가 지급합니다.\n"
+        "- 30일 연속 출석 달성 시 10코인을 추가 지급합니다.\n"
+        "- 동일한 출석 보상은 중복 지급하지 않습니다.\n"
         "- 최초 정답일을 기준으로 복습 일정을 생성합니다.\n"
         "- 이미 완료한 문제는 다시 제출할 수 없습니다."
     )
@@ -229,7 +214,7 @@ def submit_quiz(
         correct_answer = quiz["correct_answer"].strip().upper()
         is_correct = answer == correct_answer
 
-        
+
         # 5. 오답이면 진행 상태 유지
         if not is_correct:
             return {
@@ -240,66 +225,28 @@ def submit_quiz(
                 "message": "해설을 확인하고 다시 풀어보세요."
             }
 
-        # 6. 최초 정답 시간 저장
-        first_correct_at = datetime.now(timezone.utc)
-
-        # 7. 정답이면 완료 상태로 변경
-        update_response = (
-            supabase.table("user_quiz_progress")
-            .update({
-                "status": "completed",
-                "first_correct_at": first_correct_at.isoformat()
-            })
-            .eq("user_id", user_id)
-            .eq("quiz_id", quiz_id)
-            .eq("status", "in_progress")
-            .execute()
-        )
-
-        if not update_response.data:
+        # 6. 완료 상태, 출석, 복습 일정 및 보상을 한 트랜잭션에서 저장
+        rewards = complete_quiz(user_id, quiz_id)
+        if rewards is None:
             raise HTTPException(
                 status_code=409,
                 detail="퀴즈 진행 상태가 변경되었습니다."
             )
 
-        # 8. 당일 출석 기록
-        record_attendance(user_id)
-
-        # 9. 복습 일정 생성
-        create_review_schedules(
-            user_id=user_id,
-            quiz_id=quiz_id,
-            first_correct_at=first_correct_at
+        earned_coins = (
+            rewards["quiz_reward"]
+            + rewards["attendance_reward"]
+            + rewards["streak_reward"]
         )
 
-        # 10. 퀴즈 정답 보상
-        quiz_reward = grant_coins(
-            user_id=user_id,
-            reason="quiz_correct",
-            reference_id=str(quiz_id)
-        )
-
-        # 11. 출석 보상
-        attendance_date = first_correct_at.astimezone(
-            ZoneInfo("Asia/Seoul")
-        ).date().isoformat()
-
-        attendance_reward = grant_coins(
-            user_id=user_id,
-            reason="attendance",
-            reference_id=attendance_date
-        )
-
-       # 12. 정답 결과 반환
         return {
             "quiz_id": quiz_id,
             "is_correct": True,
             "status": "completed",
             "correct_answer": correct_answer,
             "explanation": quiz["explanation"],
-            "earned_coins": quiz_reward + attendance_reward,
-            "quiz_reward": quiz_reward,
-            "attendance_reward": attendance_reward,
+            "earned_coins": earned_coins,
+            **rewards,
             "message": "정답입니다!"
         }
 
