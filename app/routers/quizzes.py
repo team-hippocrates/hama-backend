@@ -7,7 +7,7 @@ from app.core.security import get_current_user
 from app.db.supabase import supabase
 from app.schemas.quiz import QuizDifficulty
 from pydantic import BaseModel, Field
-from app.services.attendance_service import complete_quiz
+from app.services.attendance_service import record_quiz_attempt
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +139,29 @@ def get_active_quiz(user=Depends(get_current_user)):
         raise HTTPException(status_code=500, detail="진행 중인 퀴즈 조회에 실패했습니다.")
 
 
+@router.get(
+    "/incorrect",
+    summary="오답 노트 조회",
+    description=(
+        "문제마다 가장 최근 오답을 반환합니다. 이후 정답을 맞힌 문제도 포함합니다. "
+        "다음 미완료 복습 일정이 없으면 review_day와 next_review_date는 null입니다."
+    )
+)
+def get_incorrect_quizzes(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    user=Depends(get_current_user)
+):
+    try:
+        return supabase.rpc(
+            "get_incorrect_quizzes",
+            {"p_user_id": str(user.id), "p_limit": limit, "p_offset": offset}
+        ).execute().data
+    except Exception:
+        logger.exception("오답 노트 조회 중 오류 발생")
+        raise HTTPException(status_code=500, detail="오답 노트를 조회하지 못했습니다.")
+
+
 # 정답 제출 요청 데이터
 class QuizSubmitRequest(BaseModel):
     answer: str = Field(
@@ -245,7 +268,14 @@ def submit_quiz(
         is_correct = answer == correct_answer
 
 
-        # 5. 오답이면 진행 상태 유지
+        # 5. 답안을 기록하고 정답이면 완료 처리와 보상을 함께 저장
+        rewards = record_quiz_attempt(user_id, quiz_id, answer, is_correct)
+        if rewards is None:
+            raise HTTPException(
+                status_code=409,
+                detail="퀴즈 진행 상태가 변경되었습니다."
+            )
+
         if not is_correct:
             return {
                 "quiz_id": quiz_id,
@@ -254,14 +284,6 @@ def submit_quiz(
                 "explanation": quiz["retry_hint"],
                 "message": "해설을 확인하고 다시 풀어보세요."
             }
-
-        # 6. 완료 상태, 출석, 복습 일정 및 보상을 한 트랜잭션에서 저장
-        rewards = complete_quiz(user_id, quiz_id)
-        if rewards is None:
-            raise HTTPException(
-                status_code=409,
-                detail="퀴즈 진행 상태가 변경되었습니다."
-            )
 
         earned_coins = (
             rewards["quiz_reward"]

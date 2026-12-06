@@ -6,7 +6,7 @@ const { readFileSync } = require('node:fs');
 async function run() {
   const db = new PGlite();
   await db.exec(`
-create role anon; create role authenticated; create role service_role;
+create role anon; create role authenticated; create role service_role bypassrls;
 create table profiles (id uuid primary key);
 create table quiz_categories (id bigint primary key, name varchar not null);
 create table quizzes (
@@ -56,10 +56,13 @@ grant select on attendance_test_cases to service_role;
   await db.exec(readFileSync('sql/attendance_rewards.sql', 'utf8'));
   await db.exec(readFileSync('sql/review_schedule_reset.sql', 'utf8'));
   await db.exec(readFileSync('sql/quiz_api_metadata.sql', 'utf8'));
+  await db.exec(readFileSync('sql/incorrect_quiz_history.sql', 'utf8'));
   await db.exec('set role service_role');
   await db.exec(readFileSync('tests/attendance_rewards.sql', 'utf8'));
   await db.exec(readFileSync('tests/review_schedule_reset.sql', 'utf8'));
   await db.exec(readFileSync('tests/quiz_api_metadata.sql', 'utf8'));
+  await db.exec(readFileSync('tests/incorrect_quiz_history.sql', 'utf8'));
+  console.log('PostgreSQL: attempt history, wrong-note pagination, review date and rollback passed');
   console.log('PostgreSQL: quiz filters, metadata, active quiz and due reviews passed');
   console.log('PostgreSQL: review dates, preserved attempts, stage eligibility and coin deduplication passed');
   await db.exec(`

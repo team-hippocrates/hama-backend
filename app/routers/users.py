@@ -16,6 +16,24 @@ router = APIRouter(
 )
 
 
+@router.get(
+    "/me/statistics",
+    summary="내 퀴즈 학습 통계 조회",
+    description=(
+        "KST 기준 오늘, 월요일에 시작하는 이번 주, 누적 통계를 반환합니다. "
+        "정답률은 재도전을 포함한 일반 퀴즈 제출 중 정답 제출 비율(%)입니다. "
+        "문제 수는 같은 문제의 재도전을 한 문제로 계산합니다. "
+        "제출 기록 저장을 시작한 시점부터 집계합니다."
+    )
+)
+def get_my_statistics(user=Depends(get_current_user)):
+    try:
+        return supabase.rpc("get_quiz_statistics", {"p_user_id": str(user.id)}).execute().data
+    except Exception:
+        logger.exception("학습 통계 조회 실패")
+        raise HTTPException(status_code=500, detail="학습 통계를 조회하지 못했습니다.")
+
+
 @router.patch(
     "/me/profile",
     response_model=ProfileResponse,
