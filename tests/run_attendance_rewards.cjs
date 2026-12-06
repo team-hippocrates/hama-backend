@@ -33,6 +33,14 @@ create table review_attempts (
   id bigint generated always as identity primary key, review_schedule_id bigint references review_schedules,
   selected_answer varchar not null, is_correct boolean not null, submitted_at timestamptz not null
 );
+create table shop_items (
+  id bigint primary key, name varchar not null, price int not null check (price >= 0),
+  image_url text not null, is_active boolean not null default true
+);
+create table user_items (
+  user_id uuid references profiles on delete cascade, item_id bigint references shop_items,
+  purchased_at timestamptz not null default now(), primary key(user_id, item_id)
+);
 create table coin_wallets (user_id uuid primary key references profiles, balance int, updated_at timestamptz);
 create table coin_transactions (
   id bigint generated always as identity primary key, user_id uuid references profiles, amount int,
@@ -57,11 +65,14 @@ grant select on attendance_test_cases to service_role;
   await db.exec(readFileSync('sql/review_schedule_reset.sql', 'utf8'));
   await db.exec(readFileSync('sql/quiz_api_metadata.sql', 'utf8'));
   await db.exec(readFileSync('sql/incorrect_quiz_history.sql', 'utf8'));
+  await db.exec(readFileSync('sql/hippo_customization.sql', 'utf8'));
   await db.exec('set role service_role');
   await db.exec(readFileSync('tests/attendance_rewards.sql', 'utf8'));
   await db.exec(readFileSync('tests/review_schedule_reset.sql', 'utf8'));
   await db.exec(readFileSync('tests/quiz_api_metadata.sql', 'utf8'));
   await db.exec(readFileSync('tests/incorrect_quiz_history.sql', 'utf8'));
+  await db.exec(readFileSync('tests/hippo_customization.sql', 'utf8'));
+  console.log('PostgreSQL: sticker compatibility, purchase ledger, item ownership and slot replacement passed');
   console.log('PostgreSQL: attempt history, wrong-note pagination, review date and rollback passed');
   console.log('PostgreSQL: quiz filters, metadata, active quiz and due reviews passed');
   console.log('PostgreSQL: review dates, preserved attempts, stage eligibility and coin deduplication passed');
