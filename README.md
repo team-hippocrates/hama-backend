@@ -243,7 +243,34 @@ uv run python -m app.services.quiz_generator --topic 역사 --difficulty easy --
 
 기본 생성 수량은 조합별 20개(총 480개 목표)입니다. 생성 작업은 실제 DB에 데이터를 저장하고 Gemini API 사용량을 발생시키므로 소량 테스트를 권장합니다.
 
-현재 검색 근거의 충분성은 AI 판정에 의존하며, 출처 신뢰도 및 교차 검증 기준 강화와 GitHub Actions 기반 예약 생성은 향후 작업입니다.
+현재 검색 근거의 충분성은 AI 판정에 의존합니다. 출처 신뢰도와 교차 검증 기준 강화는 향후 작업입니다.
+
+### GitHub Actions 자동 생성
+
+- 워크플로는 매주 월요일 00:00 KST에 실행됩니다. UTC Cron은 `0 15 * * 0`입니다.
+- 역사·문화·일반상식·직장생활 예의, 난이도 3개, 유형 2개 조합마다 5문제를 목표로 총 120문제를 생성합니다. 중복 및 검증 실패로 저장 개수는 줄어들 수 있습니다.
+- 예약 실행과 새 워크플로의 수동 실행은 파일이 기본 브랜치에 있어야 활성화됩니다. 현재 기본 브랜치는 `develop`입니다.
+
+운영 실행 전 승인된 `sql/weekly_quiz_generation.sql`을 해당 Supabase 프로젝트에 적용합니다. 퀴즈와 객관식 보기는 같은 트랜잭션에 저장되고 생성 문제는 `pending` 상태로 유지됩니다. 검토 후 `verified`가 된 문제만 출제됩니다.
+
+GitHub 저장소의 **Settings → Secrets and variables → Actions → New repository secret**에서 아래 항목을 설정합니다.
+
+| Secret | 값 |
+| --- | --- |
+| `SUPABASE_URL` | 대상 Supabase 프로젝트 URL |
+| `SUPABASE_SECRET_KEY` | 서버용 Supabase 비밀 키 |
+| `GEMINI_API_KEY` | Gemini API 키 |
+| `GEMINI_MODEL` | Google Search 검증을 지원하는 Gemini 모델 ID |
+
+수동으로 실행하려면 **Actions → Generate Weekly Quizzes → Run workflow**에서 조합당 1~5문제를 선택합니다. 검증용 첫 실행은 기본값인 1을 사용해 총 24문제를 목표로 합니다. 아래 명령은 외부 서비스 호출 없이 계획을 확인합니다.
+
+```bash
+uv run python -m app.services.quiz_generator --count 1 --dry-run
+```
+
+실행 상세 로그와 **Job Summary**에서 UTC 시작·종료 시간, 목표, 파싱된 생성 후보, 저장, 중복, 검증 실패, 저장 실패와 생성 오류를 확인할 수 있습니다. 유효한 후보가 부족하면 미달 수를 표시합니다. 환경변수·권한·카테고리 누락, Gemini 치명적 오류, DB 저장 오류 또는 저장 0건은 실패로 처리합니다. 실패 전 정상적으로 저장한 문제는 `pending`으로 남습니다.
+
+실패 시 Job Summary와 오류 단계를 확인하고 Secrets, Gemini 모델·할당량, DB RPC 설치 여부를 확인한 뒤 작은 수량으로 재실행합니다. 중복 검사에서 기존 문제를 건너뜁니다.
 
 ## 9. 배포
 
