@@ -4,7 +4,9 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.security import get_current_user
 from app.db.supabase import supabase
-from app.schemas.item import UserItemListResponse
+from app.schemas.item import (
+    EquipItemRequest, EquipSlot, EquippedItemListResponse, EquippedItemResponse, UserItemListResponse
+)
 from app.schemas.profile import ProfileResponse, ProfileUpdateRequest
 
 
@@ -62,6 +64,64 @@ def update_my_profile(request: ProfileUpdateRequest, user=Depends(get_current_us
     return {"id": user_id, "email": user.email, "profile": response.data[0]}
 
 
+@router.get("/me/equipped-items", response_model=EquippedItemListResponse, summary="장착 아이템 조회")
+def get_equipped_items(user=Depends(get_current_user)):
+    try:
+        rows = (
+            supabase.table("user_equipped_items")
+            .select("slot, item_id, shop_items(name, image_url)")
+            .eq("user_id", str(user.id))
+            .order("slot")
+            .execute().data
+        )
+        items = [
+            {"slot": row["slot"], "item_id": row["item_id"], **row["shop_items"]}
+            for row in rows
+        ]
+        return {"total": len(items), "items": items}
+    except Exception:
+        logger.exception("장착 아이템 조회 실패")
+        raise HTTPException(status_code=500, detail="장착 아이템을 조회하지 못했습니다.")
+
+
+@router.put(
+    "/me/equipped-items/{slot}", response_model=EquippedItemResponse, summary="아이템 장착",
+    description="본인 보유 상품을 슬롯에 장착합니다. 이미 장착된 상품이 있으면 교체합니다."
+)
+def equip_item(slot: EquipSlot, request: EquipItemRequest, user=Depends(get_current_user)):
+    try:
+        result = supabase.rpc(
+            "equip_shop_item",
+            {"p_user_id": str(user.id), "p_slot": slot, "p_item_id": request.item_id}
+        ).execute().data
+    except Exception:
+        logger.exception("장착 처리 실패")
+        raise HTTPException(status_code=500, detail="아이템을 장착하지 못했습니다.")
+
+    if result["status"] == "not_owned":
+        raise HTTPException(status_code=404, detail="보유한 아이템을 찾을 수 없습니다.")
+    if result["status"] == "slot_mismatch":
+        raise HTTPException(status_code=409, detail="해당 슬롯에 장착할 수 없는 아이템입니다.")
+    if result["status"] != "success":
+        raise HTTPException(status_code=500, detail="아이템을 장착하지 못했습니다.")
+    return result
+
+
+@router.delete(
+    "/me/equipped-items/{slot}", status_code=204, summary="아이템 장착 해제",
+    description="슬롯을 비웁니다. 이미 비어 있는 슬롯도 204를 반환합니다."
+)
+def unequip_item(slot: EquipSlot, user=Depends(get_current_user)):
+    try:
+        (
+            supabase.table("user_equipped_items").delete()
+            .eq("user_id", str(user.id)).eq("slot", slot).execute()
+        )
+    except Exception:
+        logger.exception("장착 해제 실패")
+        raise HTTPException(status_code=500, detail="아이템 장착을 해제하지 못했습니다.")
+
+
 # 사용자 보유 아이템 조회 API
 @router.get(
     "/me/items",
@@ -92,7 +152,7 @@ def get_user_items(user=Depends(get_current_user)):
             supabase.table("user_items")
             .select(
                 "item_id, purchased_at, "
-                "shop_items(name, image_url)",
+                "shop_items(name, image_url, item_type, equip_slot)",
                 count="exact"
             )
             .eq("user_id", user_id)
@@ -112,6 +172,8 @@ def get_user_items(user=Depends(get_current_user)):
                 "item_id": item["item_id"],
                 "name": shop_item["name"],
                 "image_url": shop_item["image_url"],
+                "item_type": shop_item["item_type"],
+                "equip_slot": shop_item["equip_slot"],
                 "purchased_at": item["purchased_at"]
             })
 
