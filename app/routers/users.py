@@ -1,6 +1,7 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
+from supabase_auth.errors import AuthApiError
 
 from app.core.security import get_current_user
 from app.db.supabase import supabase
@@ -17,6 +18,28 @@ router = APIRouter(
     prefix="/api/v1/users",
     tags=["Users"]
 )
+
+
+@router.delete(
+    "/me",
+    status_code=204,
+    summary="내 계정 탈퇴",
+    description=(
+        "로그인한 사용자의 계정과 개인별 학습, 출석, 코인, 보유·장착 아이템, "
+        "알림 설정을 즉시 삭제합니다. 공용 퀴즈와 상점 상품은 유지됩니다. "
+        "성공하면 클라이언트에서 저장된 로그인 세션을 지워야 합니다."
+    )
+)
+def delete_my_account(user=Depends(get_current_user)):
+    try:
+        supabase.auth.admin.delete_user(str(user.id), should_soft_delete=False)
+    except AuthApiError as error:
+        if error.code != "user_not_found":
+            logger.exception("회원 탈퇴 실패")
+            raise HTTPException(status_code=500, detail="계정을 삭제하지 못했습니다.")
+    except Exception:
+        logger.exception("회원 탈퇴 실패")
+        raise HTTPException(status_code=500, detail="계정을 삭제하지 못했습니다.")
 
 
 @router.get(
