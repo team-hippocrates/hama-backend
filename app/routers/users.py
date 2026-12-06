@@ -7,6 +7,7 @@ from app.db.supabase import supabase
 from app.schemas.item import (
     EquipItemRequest, EquipSlot, EquippedItemListResponse, EquippedItemResponse, UserItemListResponse
 )
+from app.schemas.notification import NotificationSettings, NotificationSettingsPatch
 from app.schemas.profile import ProfileResponse, ProfileUpdateRequest
 
 
@@ -16,6 +17,41 @@ router = APIRouter(
     prefix="/api/v1/users",
     tags=["Users"]
 )
+
+
+@router.get(
+    "/me/notifications",
+    response_model=NotificationSettings,
+    summary="내 알림 설정 조회",
+    description="알림 설정을 반환합니다. 저장하지 않은 항목은 기본값을 반환하며 시간은 한국 시간입니다."
+)
+def get_notification_settings(user=Depends(get_current_user)):
+    try:
+        rows = (
+            supabase.table("user_notification_settings").select("settings")
+            .eq("user_id", str(user.id)).limit(1).execute().data
+        )
+        return rows[0]["settings"] if rows else {}
+    except Exception:
+        logger.exception("알림 설정 조회 실패")
+        raise HTTPException(status_code=500, detail="알림 설정을 조회하지 못했습니다.")
+
+
+@router.patch(
+    "/me/notifications",
+    response_model=NotificationSettings,
+    summary="내 알림 설정 수정",
+    description="보낸 항목만 저장합니다. 시간은 KST 기준 HH:MM 형식입니다."
+)
+def patch_notification_settings(request: NotificationSettingsPatch, user=Depends(get_current_user)):
+    try:
+        return supabase.rpc(
+            "update_notification_settings",
+            {"p_user_id": str(user.id), "p_changes": request.model_dump(exclude_unset=True)}
+        ).execute().data
+    except Exception:
+        logger.exception("알림 설정 수정 실패")
+        raise HTTPException(status_code=500, detail="알림 설정을 수정하지 못했습니다.")
 
 
 @router.get(
