@@ -47,7 +47,7 @@ create table coin_transactions (
   reason varchar, reference_id text, unique(user_id, reason, reference_id),
   constraint coin_transactions_reason_check check(reason in ('quiz_correct', 'attendance', 'review_correct', 'shop_purchase'))
 );
-grant select, insert, update on all tables in schema public to service_role;
+grant select, insert, update, delete on all tables in schema public to service_role;
 grant usage on all sequences in schema public to service_role;
 create temp table attendance_test_cases as
 select md5(seed::text)::uuid as user_id, 2 * n - 1 as first_quiz, 2 * n as second_quiz,
@@ -66,12 +66,15 @@ grant select on attendance_test_cases to service_role;
   await db.exec(readFileSync('sql/quiz_api_metadata.sql', 'utf8'));
   await db.exec(readFileSync('sql/incorrect_quiz_history.sql', 'utf8'));
   await db.exec(readFileSync('sql/hippo_customization.sql', 'utf8'));
+  await db.exec(readFileSync('sql/notification_settings.sql', 'utf8'));
   await db.exec('set role service_role');
   await db.exec(readFileSync('tests/attendance_rewards.sql', 'utf8'));
   await db.exec(readFileSync('tests/review_schedule_reset.sql', 'utf8'));
   await db.exec(readFileSync('tests/quiz_api_metadata.sql', 'utf8'));
   await db.exec(readFileSync('tests/incorrect_quiz_history.sql', 'utf8'));
   await db.exec(readFileSync('tests/hippo_customization.sql', 'utf8'));
+  await db.exec(readFileSync('tests/notification_settings.sql', 'utf8'));
+  console.log('PostgreSQL: notification settings atomic merge and owner isolation passed');
   console.log('PostgreSQL: sticker compatibility, purchase ledger, item ownership and slot replacement passed');
   console.log('PostgreSQL: attempt history, wrong-note pagination, review date and rollback passed');
   console.log('PostgreSQL: quiz filters, metadata, active quiz and due reviews passed');
