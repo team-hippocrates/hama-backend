@@ -1,0 +1,76 @@
+name: Generate Weekly Quizzes
+
+on:
+  schedule:
+    - cron: "0 15 * * 0" # Monday 00:00 KST
+  workflow_dispatch:
+    inputs:
+      count:
+        description: Number of questions per topic, difficulty, and type
+        type: choice
+        required: true
+        default: "1"
+        options:
+          - "1"
+          - "2"
+          - "3"
+          - "4"
+          - "5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: generate-weekly-quizzes
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Validate configuration
+        shell: bash
+        env:
+          QUIZ_COUNT: ${{ github.event_name == 'workflow_dispatch' && inputs.count || '5' }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+        run: |
+          case "$QUIZ_COUNT" in
+            1|2|3|4|5) ;;
+            *) echo "::error::Quiz count must be between 1 and 5."; exit 1 ;;
+          esac
+          for name in SUPABASE_URL SUPABASE_SECRET_KEY GEMINI_API_KEY GEMINI_MODEL; do
+            if [[ ! "${!name}" =~ [^[:space:]] ]]; then
+              echo "::error::Missing GitHub Actions secret: $name"
+              exit 1
+            fi
+          done
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        with:
+          version: "0.13.7"
+          enable-cache: true
+
+      - name: Install project Python and dependencies
+        run: |
+          uv python install
+          uv sync --frozen
+
+      - name: Generate and store quizzes
+        shell: bash
+        env:
+          QUIZ_COUNT: ${{ github.event_name == 'workflow_dispatch' && inputs.count || '5' }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+        run: uv run --no-sync python -m app.services.quiz_generator --count "$QUIZ_COUNT"

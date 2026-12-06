@@ -4,17 +4,19 @@ import logging
 import os
 import re
 import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from itertools import product
+from pathlib import Path
 
 from dotenv import load_dotenv
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 from pydantic import BaseModel, Field
 
-from app.db.supabase import supabase
 
 load_dotenv()
 
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
@@ -64,8 +66,8 @@ def validate_quiz(quiz, quiz_type):
 
         contents = [o.content.strip() for o in quiz.options]
 
-        if len(set(contents)) != 4:
-            raise ValueError("중복 선택지가 있습니다.")
+        if not all(contents) or len(set(contents)) != 4:
+            raise ValueError("빈 선택지 또는 중복 선택지가 있습니다.")
 
     if quiz.explanation.strip() == quiz.retry_hint.strip():
         raise ValueError("해설과 힌트가 동일합니다.")
@@ -122,7 +124,7 @@ retry_hint는 explanation보다 짧은 힌트다.
     )
 
     if not response.text:
-        raise RuntimeError("Gemini가 빈 응답을 반환했습니다.")
+        raise ValueError("Gemini가 빈 응답을 반환했습니다.")
 
     batch = QuizBatch.model_validate_json(response.text)
 
@@ -130,9 +132,6 @@ retry_hint는 explanation보다 짧은 힌트다.
         raise ValueError(
             f"문제 개수 오류: {len(batch.quizzes)}/{count}"
         )
-
-    for quiz in batch.quizzes:
-        validate_quiz(quiz, quiz_type)
 
     return batch.quizzes
 
@@ -236,15 +235,16 @@ def normalize_question(question):
     return re.sub(r"\s+", "", question).casefold()
 
 
-def existing_question_keys():
+def existing_question_keys(database):
     keys = set()
     offset = 0
     page_size = 1000
 
     while True:
         response = (
-            supabase.table("quizzes")
+            database.table("quizzes")
             .select("question")
+            .order("id")
             .range(offset, offset + page_size - 1)
             .execute()
         )
@@ -263,7 +263,7 @@ def existing_question_keys():
 
 
 # 6. Supabase 저장
-def save_quiz(quiz, topic_id, difficulty, quiz_type, source):
+def save_quiz(database, quiz, topic_id, difficulty, quiz_type, source):
     payload = {
         "category_id": topic_id,
         "type": quiz_type,
@@ -274,244 +274,213 @@ def save_quiz(quiz, topic_id, difficulty, quiz_type, source):
         "retry_hint": quiz.retry_hint,
         "source_title": source["title"],
         "source_url": source["url"],
-        "verification_status": "pending",
     }
+    return database.rpc(
+        "save_generated_quiz",
+        {"p_quiz": payload, "p_options": [option.model_dump() for option in quiz.options]},
+    ).execute().data
 
-    result = (
-        supabase.table("quizzes")
-        .insert(payload)
-        .execute()
-    )
 
-    if not result.data:
-        raise RuntimeError("퀴즈 저장 실패")
+@dataclass
+class GenerationCounts:
+    target: int
+    generated: int = 0
+    saved: int = 0
+    duplicates: int = 0
+    verification_failed: int = 0
+    save_failed: int = 0
+    generation_failed: int = 0
 
-    quiz_id = result.data[0]["id"]
+    def values(self):
+        return (
+            self.target, self.generated, self.saved, self.duplicates,
+            self.verification_failed, self.save_failed, self.generation_failed,
+            self.target - self.saved,
+        )
 
-    if quiz_type == "multiple_choice":
-        options = [
-            {
-                "quiz_id": quiz_id,
-                "option_key": option.option_key,
-                "content": option.content,
-            }
-            for option in quiz.options
-        ]
 
-        try:
-            (
-                supabase.table("quiz_options")
-                .insert(options)
-                .execute()
-            )
-        except Exception:
-            logger.exception(
-                "선택지 저장 실패. 퀴즈 ID %s 확인 필요",
-                quiz_id,
-            )
-            raise
-
-    return quiz_id
+class GenerationError(RuntimeError):
+    """An error with a message safe to publish in the workflow log."""
 
 
 # 7. 실패한 문제만 동일 조건으로 재생성
-def generate_valid_quiz(
-    client,
-    topic,
-    difficulty,
-    quiz_type,
-    existing,
-    max_retries=10,
-):
+def generate_valid_quiz(client, topic, difficulty, quiz_type, existing, counts, max_retries=10):
+    api_failures = 0
     for attempt in range(1, max_retries + 1):
-        print(
-            f"\n문제 생성 시도: {attempt}/{max_retries}"
-        )
+        try:
+            quiz = generate_batch(client, topic, difficulty, quiz_type, 1)[0]
+        except ValueError:
+            counts.generation_failed += 1
+            continue
+        except errors.APIError as error:
+            counts.generation_failed += 1
+            api_failures += 1
+            _retry_gemini(error, api_failures)
+            continue
+
+        counts.generated += 1
+        try:
+            validate_quiz(quiz, quiz_type)
+        except ValueError:
+            counts.verification_failed += 1
+            continue
+
+        key = normalize_question(quiz.question)
+        if key in existing:
+            counts.duplicates += 1
+            continue
 
         try:
-            quiz = generate_batch(
-                client,
-                topic,
-                difficulty,
-                quiz_type,
-                1,
-            )[0]
+            verification = verify_quiz(client, quiz, topic, quiz_type)
+        except errors.APIError as error:
+            counts.verification_failed += 1
+            api_failures += 1
+            _retry_gemini(error, api_failures)
+            continue
 
-            key = normalize_question(quiz.question)
+        if verification["passed"]:
+            return quiz, verification["sources"][0]
+        counts.verification_failed += 1
+        logger.info("검증 미통과 (%s/%s)", attempt, max_retries)
 
-            # 중복 검사
-            if key in existing:
-                print(
-                    "중복 문제 → 동일 조건으로 재생성"
-                )
-                continue
+    logger.warning("재시도 한도 도달: %s/%s/%s", topic, difficulty, quiz_type)
+    return None
 
-            # 출처 및 정답 검증
-            verification = verify_quiz(
-                client,
-                quiz,
-                topic,
-                quiz_type,
-            )
 
-            if not verification["passed"]:
-                print(
-                    "검증 미통과 → 동일 조건으로 재생성"
-                )
-                print("문제:", quiz.question)
-                print("검증 결과:", verification["report"])
-                print("출처:", verification["sources"])
-                continue
+def _retry_gemini(error, failures):
+    code = error.code if isinstance(error.code, int) else 0
+    retryable = code in (408, 429) or 500 <= code < 600
+    if failures >= 3 or not retryable:
+        detail = f" (HTTP {code})" if code else ""
+        raise GenerationError("Gemini API 오류" + detail) from None
+    time.sleep(2 * failures)
 
-            return quiz, verification
 
-        except Exception:
-            logger.exception(
-                "생성 또는 검증 오류 → 재시도"
-            )
-
-        time.sleep(2)
-
-    raise RuntimeError(
-        f"문제 생성 실패: "
-        f"{topic}/{difficulty}/{quiz_type}"
+def _format_summary(started, finished, status, groups):
+    totals = [sum(row) for row in zip(*(counts.values() for counts in groups.values()))]
+    header = (
+        "| 범위 | 목표 | 생성 | 저장 | 중복 | 검증 실패 | 저장 실패 | 생성 오류 | 미달 |"
     )
+    lines = [
+        "## 퀴즈 생성 결과",
+        f"- 시작 (UTC) {started.isoformat(timespec='seconds')}",
+        f"- 종료 (UTC) {finished.isoformat(timespec='seconds')}",
+        f"- 상태 {status}",
+        "",
+        header,
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| 전체 | " + " | ".join(map(str, totals)) + " |",
+    ]
+    for axis, label in enumerate(("분야", "난이도", "유형")):
+        for value in dict.fromkeys(group[axis] for group in groups):
+            rows = [counts.values() for group, counts in groups.items() if group[axis] == value]
+            subtotal = [sum(row) for row in zip(*rows)]
+            lines.append(f"| {label} {value} | " + " | ".join(map(str, subtotal)) + " |")
+    return "\n".join(lines) + "\n"
 
 
 # 8. 전체 생성 실행
-def run_generation(
-    count=20,
-    topic_filter=None,
-    difficulty_filter=None,
-    type_filter=None,
-):
-    api_key = os.getenv("GEMINI_API_KEY")
-
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY가 없습니다.")
-
-    client = genai.Client(api_key=api_key)
-
-    categories = (
-        supabase.table("quiz_categories")
-        .select("id, name")
-        .execute()
-    )
-
-    category_map = {
-        row["name"]: row["id"]
-        for row in categories.data or []
+def run_generation(count=20, topic_filter=None, difficulty_filter=None, type_filter=None, dry_run=False):
+    groups = {
+        group: GenerationCounts(target=count)
+        for group in product(
+            [topic_filter] if topic_filter else TOPICS,
+            [difficulty_filter] if difficulty_filter else DIFFICULTIES,
+            [type_filter] if type_filter else QUIZ_TYPES,
+        )
     }
+    started = datetime.now(timezone.utc)
+    logger.info("생성 시작 (UTC) %s, 전체 목표 %s", started.isoformat(timespec="seconds"), count * len(groups))
+    status = "실패"
+    try:
+        if dry_run:
+            for topic, difficulty, quiz_type in groups:
+                logger.info("생성 계획 %s/%s/%s: %s문제", topic, difficulty, quiz_type, count)
+            status = "계획 확인"
+            return groups
 
-    # 필터에 해당하는 조건만 실행
-    topics = [topic_filter] if topic_filter else TOPICS
-    difficulties = (
-        [difficulty_filter]
-        if difficulty_filter else DIFFICULTIES
-    )
-    quiz_types = (
-        [type_filter]
-        if type_filter else QUIZ_TYPES
-    )
+        required = ("SUPABASE_URL", "SUPABASE_SECRET_KEY", "GEMINI_API_KEY")
+        missing = [name for name in required if not os.getenv(name, "").strip()]
+        if missing:
+            raise GenerationError("필수 환경변수 누락: " + ", ".join(missing))
 
-    for topic in topics:
-        if topic not in category_map:
-            raise RuntimeError(
-                f"카테고리 없음: {topic}"
-            )
+        from app.db.supabase import supabase
 
-    existing = existing_question_keys()
-    total_saved = 0
+        categories = supabase.table("quiz_categories").select("id, name").execute()
+        category_map = {row["name"]: row["id"] for row in categories.data or []}
+        missing_topics = dict.fromkeys(topic for topic, _, _ in groups if topic not in category_map)
+        if missing_topics:
+            raise GenerationError("등록되지 않은 카테고리: " + ", ".join(missing_topics))
 
-    for topic in topics:
-        for difficulty in difficulties:
-            for quiz_type in quiz_types:
-                print(
-                    f"\n{'=' * 50}"
-                    f"\n생성 시작: "
-                    f"{topic}/{difficulty}/{quiz_type}"
-                    f"\n{'=' * 50}"
-                )
+        existing = existing_question_keys(supabase)
+        with genai.Client(api_key=os.environ["GEMINI_API_KEY"]) as client:
+            for (topic, difficulty, quiz_type), counts in groups.items():
+                logger.info("생성 조건 %s/%s/%s: 목표 %s문제", topic, difficulty, quiz_type, count)
+                for _ in range(count):
+                    candidate = generate_valid_quiz(client, topic, difficulty, quiz_type, existing, counts)
+                    if candidate is None:
+                        continue
 
-                for number in range(1, count + 1):
-                    print(
-                        f"\n{number}/{count}번 문제"
-                    )
+                    quiz, source = candidate
+                    try:
+                        quiz_id = save_quiz(supabase, quiz, category_map[topic], difficulty, quiz_type, source)
+                    except Exception:
+                        counts.save_failed += 1
+                        raise
+                    existing.add(normalize_question(quiz.question))
+                    if quiz_id is None:
+                        counts.duplicates += 1
+                        continue
 
-                    quiz, verification = generate_valid_quiz(
-                        client,
-                        topic,
-                        difficulty,
-                        quiz_type,
-                        existing,
-                    )
-
-                    source = verification["sources"][0]
-
-                    quiz_id = save_quiz(
-                        quiz,
-                        category_map[topic],
-                        difficulty,
-                        quiz_type,
-                        source,
-                    )
-
-                    existing.add(
-                        normalize_question(quiz.question)
-                    )
-
-                    total_saved += 1
-
-                    print(
-                        f"저장 완료: ID={quiz_id}"
-                    )
-
+                    counts.saved += 1
+                    logger.info("저장 완료: ID=%s (pending)", quiz_id)
                     time.sleep(1)
 
-    print(
-        f"\n전체 저장 완료: {total_saved}문제"
-    )
+        total_saved = sum(counts.saved for counts in groups.values())
+        if total_saved == 0:
+            raise GenerationError("이번 실행에서 저장된 문제가 없습니다.")
+        status = "완료" if total_saved == count * len(groups) else "목표 미달"
+        return groups
+    finally:
+        summary = _format_summary(started, datetime.now(timezone.utc), status, groups)
+        print(summary, flush=True)
+        if summary_path := os.getenv("GITHUB_STEP_SUMMARY"):
+            with Path(summary_path).open("a", encoding="utf-8") as summary_file:
+                summary_file.write(summary)
 
 
-# 9. 실행 명령어 인자 설정
-if __name__ == "__main__":
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    for dependency in ("httpx", "httpx2", "httpcore", "httpcore2", "google_genai"):
+        logging.getLogger(dependency).setLevel(logging.ERROR)
+
     parser = argparse.ArgumentParser()
-
-    parser.add_argument(
-        "--count",
-        type=int,
-        default=20,
-    )
-
-    parser.add_argument(
-        "--topic",
-        type=str,
-        choices=TOPICS,
-        default=None,
-    )
-
-    parser.add_argument(
-        "--difficulty",
-        type=str,
-        choices=DIFFICULTIES,
-        default=None,
-    )
-
-    parser.add_argument(
-        "--type",
-        type=str,
-        choices=QUIZ_TYPES,
-        default=None,
-    )
-
+    parser.add_argument("--count", type=int, default=20)
+    parser.add_argument("--topic", choices=TOPICS)
+    parser.add_argument("--difficulty", choices=DIFFICULTIES)
+    parser.add_argument("--type", choices=QUIZ_TYPES)
+    parser.add_argument("--dry-run", action="store_true", help="외부 호출 없이 생성 계획만 출력")
     args = parser.parse_args()
 
     if not 1 <= args.count <= 20:
         parser.error("--count는 1~20 사이여야 합니다.")
 
-    run_generation(
-        count=args.count,
-        topic_filter=args.topic,
-        difficulty_filter=args.difficulty,
-        type_filter=args.type,
-    )
+    try:
+        run_generation(
+            count=args.count,
+            topic_filter=args.topic,
+            difficulty_filter=args.difficulty,
+            type_filter=args.type,
+            dry_run=args.dry_run,
+        )
+    except GenerationError as error:
+        logger.error("%s", error)
+        return 1
+    except Exception as error:
+        logger.error("퀴즈 생성 작업이 중단되었습니다 (%s).", type(error).__name__)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
