@@ -27,9 +27,9 @@ router = APIRouter(
         "- 문제 유형의 기본값은 ox입니다.\n"
         "- 검증이 완료된 문제만 새롭게 제공합니다.\n"
         "- 이미 완료한 문제는 출제하지 않습니다.\n"
-        "- 난이도(easy, medium, hard)는 새 문제를 고를 때 적용합니다.\n"
+        "- 새 문제는 유형, 난이도(easy, medium, hard), 분야 ID 조건을 모두 적용해 고릅니다.\n"
         "- 진행 중인 문제가 있다면 해당 문제를 반환합니다.\n"
-        "- 진행 중인 문제와 다른 유형을 요청하면 409 오류를 반환합니다.\n"
+        "- 진행 중인 문제와 유형이 다르거나, 분야를 지정한 요청의 조건과 일치하지 않으면 409 오류를 반환합니다.\n"
         "- 객관식 문제는 선택지를 함께 반환합니다.\n"
         "- 정답과 해설은 반환하지 않습니다."
     )
@@ -40,20 +40,21 @@ def get_next_quiz(
         description="조회할 퀴즈 유형 (ox: OX 퀴즈, multiple_choice: 객관식 퀴즈)"
     ),
     difficulty: QuizDifficulty | None = Query(default=None, description="새 문제의 난이도"),
+    category_id: int | None = Query(default=None, ge=1, le=9223372036854775807, description="새 문제의 분야 ID"),
     user=Depends(get_current_user)
 ):
     user_id = str(user.id)
 
     try:
         # 1. DB에서 퀴즈 한 개 조회
-        response = supabase.rpc(
-            "get_next_quiz_filtered",
-            {
-                "p_user_id": user_id,
-                "p_type": type,
-                "p_difficulty": difficulty
-            }
-        ).execute()
+        params = {
+            "p_user_id": user_id,
+            "p_type": type,
+            "p_difficulty": difficulty,
+        }
+        if category_id is not None:
+            params["p_category_id"] = category_id
+        response = supabase.rpc("get_next_quiz_filtered", params).execute()
 
         result = response.data
         status = result["status"]
@@ -84,6 +85,18 @@ def get_next_quiz(
                     "active_quiz_id": result["active_quiz_id"],
                     "active_quiz_type": result["active_quiz_type"]
                 }
+            )
+
+        if status == "selection_conflict":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "진행 중인 퀴즈를 먼저 완료해 주세요.",
+                    "active_quiz_id": result["active_quiz_id"],
+                    "active_quiz_type": result["active_quiz_type"],
+                    "active_category_id": result["active_category_id"],
+                    "active_difficulty": result["active_difficulty"],
+                },
             )
 
         # 5. 풀 수 있는 퀴즈가 없는 경우

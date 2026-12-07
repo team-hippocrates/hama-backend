@@ -47,6 +47,32 @@ class QuizMetadataTest(unittest.TestCase):
             {"categories": [{"id": 1, "name": "과학"}]}
         )
 
+    def test_next_sends_category_difficulty_and_type_together(self):
+        self.db.rpc.return_value.execute.return_value.data = {"status": "not_found"}
+        response = self.client.get(
+            "/api/v1/quizzes/next?category_id=4&difficulty=hard&type=multiple_choice"
+        )
+        self.assertEqual(response.status_code, 404)
+        self.db.rpc.assert_called_once_with("get_next_quiz_filtered", {
+            "p_user_id": "test-user", "p_type": "multiple_choice",
+            "p_difficulty": "hard", "p_category_id": 4,
+        })
+
+    def test_next_reports_conflict_for_unfinished_quiz(self):
+        self.db.rpc.return_value.execute.return_value.data = {
+            "status": "selection_conflict", "active_quiz_id": 42,
+            "active_quiz_type": "ox", "active_category_id": 1, "active_difficulty": "hard",
+        }
+        response = self.client.get("/api/v1/quizzes/next?category_id=4&difficulty=easy")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"]["active_quiz_id"], 42)
+        self.assertEqual(response.json()["detail"]["active_category_id"], 1)
+
+    def test_invalid_category_id_rejected_without_database_access(self):
+        response = self.client.get("/api/v1/quizzes/next?category_id=0")
+        self.assertEqual(response.status_code, 422)
+        self.db.rpc.assert_not_called()
+
     def test_due_keeps_ox_options_and_includes_metadata(self):
         item = {"review_id": 1, "review_day": 0, "due_date": "2026-12-06", "quiz": self.quiz}
         self.db.rpc.return_value.execute.return_value.data = {"total": 1, "reviews": [item]}
