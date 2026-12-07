@@ -27,11 +27,30 @@ class NotificationSettingsTest(unittest.TestCase):
         query.eq.return_value.limit.return_value.execute.return_value.data = []
         response = self.client.get(self.route)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["daily_quiz_time"], "09:00")
-        self.assertFalse(response.json()["push_enabled"])
-        self.assertFalse(response.json()["quiet_hours_enabled"])
+        self.assertEqual(response.json(), {
+            "push_enabled": True,
+            "daily_quiz_enabled": True,
+            "daily_quiz_time": "20:00",
+            "review_enabled": True,
+            "attendance_enabled": True,
+            "coin_enabled": True,
+            "event_enabled": False,
+            "quiet_hours_enabled": True,
+            "quiet_hours_start": "22:00",
+            "quiet_hours_end": "08:00",
+        })
         query.eq.assert_called_once_with("user_id", "test-user")
         self.db.rpc.assert_not_called()
+
+    def test_saved_settings_override_new_defaults(self):
+        self.db.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [
+            {"settings": {"push_enabled": False, "daily_quiz_time": "09:00"}}
+        ]
+        response = self.client.get(self.route)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["push_enabled"])
+        self.assertEqual(response.json()["daily_quiz_time"], "09:00")
+        self.assertTrue(response.json()["daily_quiz_enabled"])
 
     def test_patch_sends_only_requested_settings(self):
         changes = {"review_enabled": True, "quiet_hours_end": "06:30"}
