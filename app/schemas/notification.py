@@ -9,14 +9,14 @@ LocalTime = Annotated[str, StringConstraints(pattern=r"^(?:[01][0-9]|2[0-3]):[0-
 class NotificationSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    push_enabled: StrictBool = False
-    daily_quiz_enabled: StrictBool = False
-    daily_quiz_time: LocalTime = "09:00"
-    review_enabled: StrictBool = False
-    attendance_enabled: StrictBool = False
-    coin_enabled: StrictBool = False
+    push_enabled: StrictBool = True
+    daily_quiz_enabled: StrictBool = True
+    daily_quiz_time: LocalTime = "20:00"
+    review_enabled: StrictBool = True
+    attendance_enabled: StrictBool = True
+    coin_enabled: StrictBool = True
     event_enabled: StrictBool = False
-    quiet_hours_enabled: StrictBool = False
+    quiet_hours_enabled: StrictBool = True
     quiet_hours_start: LocalTime = "22:00"
     quiet_hours_end: LocalTime = "08:00"
 

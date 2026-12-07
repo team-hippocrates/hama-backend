@@ -58,6 +58,14 @@ class QuizMetadataTest(unittest.TestCase):
             "p_difficulty": "hard", "p_category_id": 4,
         })
 
+    def test_next_maps_retired_general_knowledge_category(self):
+        self.db.rpc.return_value.execute.return_value.data = {"status": "not_found"}
+        self.assertEqual(self.client.get("/api/v1/quizzes/next?category_id=5").status_code, 404)
+        self.db.rpc.assert_called_once_with("get_next_quiz_filtered", {
+            "p_user_id": "test-user", "p_type": "ox",
+            "p_difficulty": None, "p_category_id": 9,
+        })
+
     def test_next_reports_conflict_for_unfinished_quiz(self):
         self.db.rpc.return_value.execute.return_value.data = {
             "status": "selection_conflict", "active_quiz_id": 42,

@@ -53,7 +53,8 @@ def get_next_quiz(
             "p_difficulty": difficulty,
         }
         if category_id is not None:
-            params["p_category_id"] = category_id
+            # Older clients may still have the retired general-knowledge ID.
+            params["p_category_id"] = 9 if category_id == 5 else category_id
         response = supabase.rpc("get_next_quiz_filtered", params).execute()
 
         result = response.data
