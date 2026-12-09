@@ -47,6 +47,10 @@ class QuizBatch(BaseModel):
 # 2. 문제 형식 검사
 def validate_quiz(quiz, quiz_type):
     answer = quiz.correct_answer.strip().upper()
+    display_texts = [quiz.question, quiz.explanation, quiz.retry_hint]
+    display_texts.extend(option.content for option in quiz.options)
+    if any(r"\n" in value or r"\r" in value for value in display_texts):
+        raise ValueError("화면에 표시할 텍스트에 줄바꿈 이스케이프가 문자 그대로 포함되어 있습니다.")
 
     if quiz_type == "ox":
         if answer not in ("O", "X"):
@@ -98,6 +102,8 @@ def generate_batch(client, topic, difficulty, quiz_type, count):
 - 객관식에는 정답이 정확히 하나만 있어야 한다.
 - OX 문제의 options는 빈 배열로 작성한다.
 - 난이도에 맞는 어휘와 사고 수준을 사용한다.
+- 문제, 보기, 해설, 힌트에서 단락을 나눌 때는 JSON을 파싱한 뒤 실제 줄바꿈이 되도록 작성한다.
+- 화면에 역슬래시와 n 또는 r이 그대로 보이는 이중 이스케이프를 사용하지 않는다.
 
 [해설 규칙]
 explanation은 틀린 학생에게 보여줄 개념 설명이다.

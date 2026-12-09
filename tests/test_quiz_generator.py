@@ -20,6 +20,11 @@ def quiz(question="한국사 검증 시험 문항", answer="O", options=None):
 
 
 class QuizGeneratorTest(unittest.TestCase):
+    def test_validate_quiz_accepts_real_newlines_and_rejects_literal_escapes(self):
+        generator.validate_quiz(quiz("다음 자료를 읽어 보세요.\n\n고려 시대의 기록입니다."), "ox")
+        with self.assertRaisesRegex(ValueError, "줄바꿈 이스케이프"):
+            generator.validate_quiz(quiz(r"다음 자료를 읽어 보세요.\n\n고려 시대의 기록입니다."), "ox")
+
     def test_cli_failure_does_not_expose_provider_payload(self):
         with (
             patch("sys.argv", ["quiz_generator", "--count", "1"]),
