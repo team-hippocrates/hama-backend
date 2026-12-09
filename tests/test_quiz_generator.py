@@ -119,3 +119,72 @@ class QuizGeneratorTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     generator.run_generation(count=1)
                 self.assertIn("| 전체 | 24 | 1 | 0 | 0 | 0 | 1 |", summary.read_text())
+
+    def test_publication_review_requires_hint_and_suitability_flags(self):
+        client = Mock()
+        response = client.models.generate_content.return_value
+        response.candidates = [SimpleNamespace(grounding_metadata=SimpleNamespace(
+            grounding_chunks=[SimpleNamespace(web=SimpleNamespace(
+                uri="https://example.test/source", title="근거"
+            ))]
+        ))]
+        response.text = "SUPPORTED: YES\nANSWER_CORRECT: YES\nEXPLANATION_SAFE: YES"
+        candidate = quiz()
+        review = lambda: generator.verify_quiz(
+            client, candidate, "역사", "ox", publication_difficulty="easy"
+        )
+        self.assertFalse(review()["passed"])
+        response.text += "\nHINT_SAFE: YES\nSUITABLE: YES"
+        self.assertTrue(review()["passed"])
+        self.assertIn(candidate.retry_hint, client.models.generate_content.call_args.kwargs["contents"])
+
+    def test_only_fresh_candidate_that_passes_review_is_published(self):
+        database = Mock()
+        database.table.return_value.select.return_value.execute.return_value.data = [
+            {"id": 7, "name": "역사"}
+        ]
+        database.rpc.return_value.execute.side_effect = [
+            SimpleNamespace(data=41), SimpleNamespace(data=42)
+        ]
+        update = database.table.return_value.update.return_value
+        update.eq.return_value = update
+        update.execute.return_value.data = [{"id": 42}]
+        candidates = [quiz("조선 시대의 새로운 문제입니다"), quiz("고려 시대 정책을 묻는 질문입니다")]
+        source = {"title": "근거", "url": "https://example.test/source"}
+        env = {"SUPABASE_URL": "https://test.invalid", "SUPABASE_SECRET_KEY": "test", "GEMINI_API_KEY": "test"}
+        with (
+            patch.dict(generator.os.environ, env),
+            patch("app.db.supabase.supabase", database),
+            patch.object(generator, "existing_question_keys", return_value=set()),
+            patch.object(generator, "generate_valid_quiz", side_effect=[
+                (candidate, source) for candidate in candidates
+            ]),
+            patch.object(generator, "verify_quiz", side_effect=[
+                {"passed": False}, {"passed": True}
+            ]),
+            patch.object(generator.genai, "Client"),
+            patch.object(generator.time, "sleep"),
+            redirect_stdout(StringIO()),
+        ):
+            result = generator.run_generation(
+                count=2, topic_filter="역사", difficulty_filter="easy",
+                type_filter="ox", publish_verified=True,
+            )[("역사", "easy", "ox")]
+        self.assertEqual((result.saved, result.published), (2, 1))
+        database.table.return_value.update.assert_called_once_with({"verification_status": "verified"})
+        self.assertEqual([call.args for call in update.eq.call_args_list], [
+            ("id", 42), ("question", candidates[1].question), ("verification_status", "pending")
+        ])
+
+    def test_similar_question_stays_pending_without_external_review(self):
+        candidate = quiz("대한민국 국회의원의 임기는 몇 년인가요?")
+        existing = {
+            generator.normalize_question(candidate.question),
+            generator.normalize_question("대한민국 국회의원의 임기는 몇 년일까요?"),
+        }
+        database, client = Mock(), Mock()
+        self.assertFalse(generator.approve_new_quiz(
+            database, client, 42, candidate, "일반상식", "easy", "ox", existing
+        ))
+        self.assertFalse(database.mock_calls)
+        self.assertFalse(client.mock_calls)
