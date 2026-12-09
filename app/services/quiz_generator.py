@@ -6,6 +6,7 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 from itertools import product
 from pathlib import Path
 
@@ -143,7 +144,7 @@ retry_hint는 explanation보다 짧은 힌트다.
 
 
 # 4. Google Search 기반 출처 검증
-def verify_quiz(client, quiz, topic, quiz_type):
+def verify_quiz(client, quiz, topic, quiz_type, *, publication_difficulty=None):
     options_text = "\n".join(
         f"{o.option_key}. {o.content}"
         for o in quiz.options
@@ -177,6 +178,21 @@ REASON: 검증 이유
 - 오답용 설명이 정답을 직접 알려주거나
   사실상 정답을 확정하면 EXPLANATION_SAFE: NO
 - 추측하지 말 것
+"""
+    if publication_difficulty is not None:
+        prompt += f"""
+출제를 승인하기 전에 위 판단을 독립적으로 다시 검토하라.
+요청 난이도: {publication_difficulty}
+재도전 힌트: {quiz.retry_hint}
+
+- 검색 자료가 제시된 정답을 직접 뒷받침해야 한다.
+- 객관식의 각 보기를 검토하고, 정답이 여러 개일 수 있으면 ANSWER_CORRECT: NO.
+- 조건에 따라 답이 달라지거나 관행을 보편적인 규칙으로 단정하면 ANSWER_CORRECT: NO.
+- 힌트가 정답 보기나 답을 직접 알려주거나 사실상 확정하면 HINT_SAFE: NO.
+- 분야·난이도에 어울리지 않거나 보기가 불공정하면 SUITABLE: NO.
+- 위 응답 형식에 다음 두 줄을 추가하라.
+HINT_SAFE: YES 또는 NO
+SUITABLE: YES 또는 NO
 """
 
     response = client.models.generate_content(
@@ -228,6 +244,8 @@ REASON: 검증 이유
         and flag("EXPLANATION_SAFE")
         and len(sources) > 0
     )
+    if publication_difficulty is not None:
+        passed = passed and flag("HINT_SAFE") and flag("SUITABLE")
 
     return {
         "passed": passed,
@@ -287,6 +305,34 @@ def save_quiz(database, quiz, topic_id, difficulty, quiz_type, source):
     ).execute().data
 
 
+def approve_new_quiz(database, client, quiz_id, quiz, topic, difficulty, quiz_type, existing):
+    key = normalize_question(quiz.question)
+    if any(
+        other != key
+        and min(len(key), len(other)) >= 0.76 * max(len(key), len(other))
+        and SequenceMatcher(None, key, other, autojunk=False).ratio() >= 0.76
+        for other in existing
+    ):
+        return False
+    for attempt in range(1, 4):
+        try:
+            review = verify_quiz(client, quiz, topic, quiz_type, publication_difficulty=difficulty)
+            break
+        except errors.APIError as error:
+            _retry_gemini(error, attempt)
+    if not review["passed"]:
+        return False
+
+    updated = (
+        database.table("quizzes").update({"verification_status": "verified"})
+        .eq("id", quiz_id).eq("question", quiz.question)
+        .eq("verification_status", "pending").execute().data
+    )
+    if not updated:
+        raise GenerationError("새 문항의 출제 상태를 변경하지 못했습니다.")
+    return True
+
+
 @dataclass
 class GenerationCounts:
     target: int
@@ -296,12 +342,14 @@ class GenerationCounts:
     verification_failed: int = 0
     save_failed: int = 0
     generation_failed: int = 0
+    published: int = 0
 
     def values(self):
         return (
             self.target, self.generated, self.saved, self.duplicates,
             self.verification_failed, self.save_failed, self.generation_failed,
             self.target - self.saved,
+            self.published, self.saved - self.published,
         )
 
 
@@ -365,7 +413,7 @@ def _retry_gemini(error, failures):
 def _format_summary(started, finished, status, groups):
     totals = [sum(row) for row in zip(*(counts.values() for counts in groups.values()))]
     header = (
-        "| 범위 | 목표 | 생성 | 저장 | 중복 | 검증 실패 | 저장 실패 | 생성 오류 | 미달 |"
+        "| 범위 | 목표 | 생성 | 저장 | 중복 | 검증 실패 | 저장 실패 | 생성 오류 | 미달 | 출제 승인 | 승인 대기 |"
     )
     lines = [
         "## 퀴즈 생성 결과",
@@ -374,7 +422,7 @@ def _format_summary(started, finished, status, groups):
         f"- 상태 {status}",
         "",
         header,
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         "| 전체 | " + " | ".join(map(str, totals)) + " |",
     ]
     for axis, label in enumerate(("분야", "난이도", "유형")):
@@ -386,7 +434,8 @@ def _format_summary(started, finished, status, groups):
 
 
 # 8. 전체 생성 실행
-def run_generation(count=20, topic_filter=None, difficulty_filter=None, type_filter=None, dry_run=False):
+def run_generation(count=20, topic_filter=None, difficulty_filter=None, type_filter=None,
+                   dry_run=False, publish_verified=False):
     groups = {
         group: GenerationCounts(target=count)
         for group in product(
@@ -440,11 +489,19 @@ def run_generation(count=20, topic_filter=None, difficulty_filter=None, type_fil
 
                     counts.saved += 1
                     logger.info("저장 완료: ID=%s (pending)", quiz_id)
+                    if publish_verified:
+                        if approve_new_quiz(supabase, client, quiz_id, quiz, topic, difficulty, quiz_type, existing):
+                            counts.published += 1
+                            logger.info("출제 승인 완료: ID=%s", quiz_id)
+                        else:
+                            logger.info("추가 검토 필요: ID=%s (pending)", quiz_id)
                     time.sleep(1)
 
         total_saved = sum(counts.saved for counts in groups.values())
         if total_saved == 0:
             raise GenerationError("이번 실행에서 저장된 문제가 없습니다.")
+        if publish_verified and not any(counts.published for counts in groups.values()):
+            raise GenerationError("이번 실행에서 출제 승인된 문제가 없습니다.")
         status = "완료" if total_saved == count * len(groups) else "목표 미달"
         return groups
     finally:
@@ -466,6 +523,7 @@ def main():
     parser.add_argument("--difficulty", choices=DIFFICULTIES)
     parser.add_argument("--type", choices=QUIZ_TYPES)
     parser.add_argument("--dry-run", action="store_true", help="외부 호출 없이 생성 계획만 출력")
+    parser.add_argument("--publish-verified", action="store_true", help="추가 검증을 통과한 새 문항을 출제 승인")
     args = parser.parse_args()
 
     if not 1 <= args.count <= 20:
@@ -478,6 +536,7 @@ def main():
             difficulty_filter=args.difficulty,
             type_filter=args.type,
             dry_run=args.dry_run,
+            publish_verified=args.publish_verified,
         )
     except GenerationError as error:
         logger.error("%s", error)

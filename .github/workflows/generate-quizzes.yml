@@ -16,6 +16,10 @@ on:
           - "3"
           - "4"
           - "5"
+      publish_verified:
+        description: Publish new questions that pass the extra review
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -73,4 +77,10 @@ jobs:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
-        run: uv run --no-sync python -m app.services.quiz_generator --count "$QUIZ_COUNT"
+          PUBLISH_VERIFIED: ${{ github.event_name == 'schedule' || inputs.publish_verified }}
+        run: |
+          args=(--count "$QUIZ_COUNT")
+          if [[ "$PUBLISH_VERIFIED" == "true" ]]; then
+            args+=(--publish-verified)
+          fi
+          uv run --no-sync python -m app.services.quiz_generator "${args[@]}"
