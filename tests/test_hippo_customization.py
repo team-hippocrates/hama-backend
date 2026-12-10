@@ -90,3 +90,24 @@ class HippoCustomizationTest(unittest.TestCase):
         delete = table.delete.return_value
         delete.eq.assert_called_with("user_id", "test-user")
         delete.eq.return_value.eq.assert_called_with("slot", "hat")
+
+    def test_outfit_is_supported_in_catalog_and_equipment_routes(self):
+        base = self.db.table.return_value.select.return_value
+        base.eq.return_value.execute.return_value.data = []
+        item = {"id": 61, "name": "노란 티셔츠", "price": 15, "image_url": "/shirt.png"}
+        catalog = base.eq.return_value.eq.return_value.order.return_value.execute.return_value
+        catalog.data = [{**item, "equip_slot": "outfit"}]
+        response = self.client.get("/api/v1/shop/items")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["items"][0]["equip_slot"], "outfit")
+
+        result = self.db.rpc.return_value.execute.return_value
+        result.data = {
+            "status": "success", "item_id": 61, "slot": "outfit",
+            "name": item["name"], "image_url": item["image_url"],
+        }
+        route = "/api/v1/users/me/equipped-items/outfit"
+        response = self.client.put(route, json={"item_id": 61})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["slot"], "outfit")
+        self.assertEqual(self.client.delete(route).status_code, 204)
