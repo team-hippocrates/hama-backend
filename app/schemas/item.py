@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
-EquipSlot = Literal["hat", "glasses", "neck", "background"]
+EquipSlot = Literal["hat", "glasses", "neck", "background", "outfit"]
 ItemType = Literal["sticker", "customization"]
 
 
