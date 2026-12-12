@@ -63,7 +63,10 @@ begin
                 where user_id = v_user and reason in ('attendance_7_days', 'attendance_30_days')
                     and reference_id = to_char(v_today, 'YYYY-MM-DD')) = v_expected_streak;
         assert (select count(*) from public.review_schedules
-                where user_id = v_user and due_date = v_today + review_day) = 10;
+                where user_id = v_user and due_date = v_today + review_day) = 8;
+        assert not exists (
+            select from public.review_schedules where user_id = v_user and review_day = 0
+        );
         assert public.get_consecutive_attendance_days(v_user, v_today)
             = least(greatest(v_seed_days, 0) + 1, 31);
     end loop;

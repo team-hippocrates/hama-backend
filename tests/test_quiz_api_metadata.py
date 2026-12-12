@@ -96,3 +96,27 @@ class QuizMetadataTest(unittest.TestCase):
             with self.subTest(route=route):
                 self.assertEqual(self.client.get(route + "?difficulty=invalid").status_code, 422)
         self.db.rpc.assert_not_called()
+
+    def test_play_endpoints_shuffle_options_without_changing_answer_keys(self):
+        options = [
+            {"option_key": key, "content": f"보기 {key}"}
+            for key in "ABCD"
+        ]
+        quiz = {**self.quiz, "type": "multiple_choice", "options": options}
+        item = {"review_id": 1, "review_day": 3, "due_date": "2026-12-12", "quiz": quiz}
+        for path, data in (
+            ("/api/v1/quizzes/next", {"status": "success", "quiz": quiz}),
+            ("/api/v1/quizzes/active", {"quiz": quiz}),
+            ("/api/v1/reviews/due", {"total": 1, "reviews": [item]}),
+        ):
+            with self.subTest(path=path), patch(
+                "app.services.quiz_presentation.sample", return_value=options[::-1]
+            ) as randomize:
+                self.db.rpc.return_value.execute.return_value.data = data
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                payload = response.json()
+                presented = payload["reviews"][0]["quiz"] if "reviews" in payload else payload["quiz"]
+                self.assertEqual(presented["options"], options[::-1])
+                self.assertEqual(quiz["options"][0]["option_key"], "A")
+                randomize.assert_called_once_with(options, k=4)

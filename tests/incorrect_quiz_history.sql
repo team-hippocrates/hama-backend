@@ -33,7 +33,7 @@ begin
         = array[false, false, true];
     v_result := public.get_incorrect_quizzes(v_user, 20, 0);
     assert v_result #>> '{items,0,status}' = 'completed';
-    assert v_result #>> '{items,0,review_day}' = '0';
+    assert v_result #>> '{items,0,review_day}' = '3';
     assert v_result #>> '{items,0,next_review_date}' is not null;
     assert (select balance from public.coin_wallets where user_id = v_user) = 3;
 

@@ -33,10 +33,20 @@ begin
     assert public.get_next_quiz_filtered(v_user, 'multiple_choice', null) ->> 'status' = 'type_conflict';
 
     perform public.complete_quiz(v_user, 102);
+    assert public.get_active_quiz(v_user) = '{"quiz":null}'::jsonb;
+    assert public.record_quiz_attempt(v_user, 102, 'O', true) is null;
     v_result := public.get_next_quiz_filtered(v_user, 'multiple_choice', 'medium');
     assert v_result #>> '{quiz,options,0,option_key}' = 'A';
     assert not ((v_result -> 'quiz') ? 'correct_answer');
     perform public.complete_quiz(v_user, 103);
+    assert public.get_active_quiz(v_user) = '{"quiz":null}'::jsonb;
+    assert public.get_next_quiz_filtered(v_user, 'multiple_choice', 'medium')
+        ->> 'status' = 'not_found';
+
+    assert public.get_due_reviews(v_user, null) = '{"total":0,"reviews":[]}'::jsonb;
+    update public.review_schedules
+    set due_date = (now() at time zone 'Asia/Seoul')::date
+    where user_id = v_user and quiz_id in (102, 103) and review_day = 3;
 
     v_result := public.get_due_reviews(v_user, 'hard');
     assert v_result ->> 'total' = '1';

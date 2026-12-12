@@ -8,6 +8,7 @@ from app.db.supabase import supabase
 from app.schemas.quiz import QuizDifficulty
 from pydantic import BaseModel, Field
 from app.services.attendance_service import record_quiz_attempt
+from app.services.quiz_presentation import shuffle_quiz_options
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +117,7 @@ def get_next_quiz(
 
         # 7. 기존 응답 형식 유지
         return {
-            "quiz": result["quiz"]
+            "quiz": shuffle_quiz_options(result["quiz"])
         }
 
     except HTTPException:
@@ -147,7 +148,8 @@ def get_quiz_categories():
 )
 def get_active_quiz(user=Depends(get_current_user)):
     try:
-        return supabase.rpc("get_active_quiz", {"p_user_id": str(user.id)}).execute().data
+        result = supabase.rpc("get_active_quiz", {"p_user_id": str(user.id)}).execute().data
+        return {**result, "quiz": shuffle_quiz_options(result["quiz"])}
     except Exception:
         logger.exception("진행 중인 퀴즈 조회 중 오류 발생")
         raise HTTPException(status_code=500, detail="진행 중인 퀴즈 조회에 실패했습니다.")
