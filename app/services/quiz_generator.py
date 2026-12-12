@@ -23,6 +23,11 @@ logger = logging.getLogger(__name__)
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 
 TOPICS = ["역사", "문화", "일반상식", "직장생활 예의"]
+TOPIC_SCOPE_RULE = (
+    "모든 분야에서 정당·정치인·선거를 중심으로 한 정치 이슈, 정치적 논쟁, "
+    "최신 뉴스와 시사 이슈는 출제 대상에서 제외한다. "
+    "확립된 역사적 사실과 일상에 필요한 법·제도·공공서비스 이용법은 다룰 수 있다."
+)
 DIFFICULTIES = ["easy", "medium", "hard"]
 QUIZ_TYPES = ["ox", "multiple_choice"]
 
@@ -86,6 +91,17 @@ def generate_batch(client, topic, difficulty, quiz_type, count):
         "hard": "상",
     }[difficulty]
 
+    general_knowledge_rules = ""
+    if topic == "일반상식":
+        general_knowledge_rules = """
+[일반상식 출제 규칙]
+- 한국에서 생활하는 고등학생이 일상에서 실제로 써먹을 수 있는 지식을 출제한다.
+- 화재·범죄 등 상황별 신고번호, 의심스러운 문자나 송금 요청에 대처하는 법, 대중교통·공공서비스 이용처럼 알아두면 직접 도움이 되는 주제를 고르게 다룬다.
+- “한국에서 화재를 발견했을 때 어디에 신고해야 하는가?”처럼 구체적인 상황을 주고, 적절한 행동이나 알아야 할 사실을 묻는다.
+- 정답은 공공기관 등 신뢰할 수 있는 출처로 확인할 수 있어야 한다. 지역이나 조건에 따라 답이 달라지면 문제에 그 범위를 명시한다.
+- 한 배치에서 신고번호처럼 특정 소재에 치우치지 않도록 상황을 다양하게 구성한다.
+"""
+
     prompt = f"""
 너는 한국 고등학생을 위한 교육용 퀴즈 출제자다.
 
@@ -95,6 +111,7 @@ def generate_batch(client, topic, difficulty, quiz_type, count):
 생성 수: {count}개
 
 [출제 규칙]
+- {TOPIC_SCOPE_RULE}
 - 모든 문항은 한국어로 작성한다.
 - 사실관계가 명확한 문제만 만든다.
 - 한 배치 내에서 동일한 지식을 반복해서 묻지 않는다.
@@ -106,6 +123,7 @@ def generate_batch(client, topic, difficulty, quiz_type, count):
 - 문제, 보기, 해설, 힌트에서 단락을 나눌 때는 JSON을 파싱한 뒤 실제 줄바꿈이 되도록 작성한다.
 - 화면에 역슬래시와 n 또는 r이 그대로 보이는 이중 이스케이프를 사용하지 않는다.
 
+{general_knowledge_rules}
 [해설 규칙]
 explanation은 틀린 학생에게 보여줄 개념 설명이다.
 정답을 직접 말하거나 정답을 확정할 수 있는
@@ -169,10 +187,13 @@ Google Search를 사용하여 관련 근거를 확인하라.
 SUPPORTED: YES 또는 NO
 ANSWER_CORRECT: YES 또는 NO
 EXPLANATION_SAFE: YES 또는 NO
+TOPIC_ALLOWED: YES 또는 NO
 EVIDENCE: 정답을 뒷받침하는 구체적 사실
 REASON: 검증 이유
 
 규칙:
+- 출제 범위 기준: {TOPIC_SCOPE_RULE}
+- 문항이나 보기가 제외 대상 이슈를 다루면 TOPIC_ALLOWED: NO
 - 검색 근거가 불충분하면 SUPPORTED: NO
 - 정답이 틀렸거나 애매하면 ANSWER_CORRECT: NO
 - 오답용 설명이 정답을 직접 알려주거나
@@ -242,6 +263,7 @@ SUITABLE: YES 또는 NO
         flag("SUPPORTED")
         and flag("ANSWER_CORRECT")
         and flag("EXPLANATION_SAFE")
+        and flag("TOPIC_ALLOWED")
         and len(sources) > 0
     )
     if publication_difficulty is not None:

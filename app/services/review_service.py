@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from app.db.supabase import supabase
 
 
-REVIEW_DAYS = [0, 3, 7, 14, 30] # 복습 주기
+REVIEW_DAYS = [3, 7, 14, 30] # 복습 주기
 
 
 def create_review_schedules(

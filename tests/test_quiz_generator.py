@@ -65,7 +65,7 @@ class QuizGeneratorTest(unittest.TestCase):
 
     def test_source_grounding_and_all_flags_required(self):
         client = Mock()
-        report = "SUPPORTED: YES\nANSWER_CORRECT: YES\nEXPLANATION_SAFE: YES"
+        report = "SUPPORTED: YES\nANSWER_CORRECT: YES\nEXPLANATION_SAFE: YES\nTOPIC_ALLOWED: YES"
         grounding = SimpleNamespace(grounding_chunks=[
             SimpleNamespace(web=SimpleNamespace(uri="https://example.test/evidence", title="근거"))
         ])
@@ -75,6 +75,10 @@ class QuizGeneratorTest(unittest.TestCase):
         response.candidates = [SimpleNamespace(grounding_metadata=grounding)]
         self.assertTrue(generator.verify_quiz(client, quiz(), "역사", "ox")["passed"])
         response.text = report.replace("ANSWER_CORRECT: YES", "ANSWER_CORRECT: NO")
+        self.assertFalse(generator.verify_quiz(client, quiz(), "역사", "ox")["passed"])
+        response.text = report.replace("TOPIC_ALLOWED: YES", "TOPIC_ALLOWED: NO")
+        self.assertFalse(generator.verify_quiz(client, quiz(), "역사", "ox")["passed"])
+        response.text = report.replace("\nTOPIC_ALLOWED: YES", "")
         self.assertFalse(generator.verify_quiz(client, quiz(), "역사", "ox")["passed"])
 
     def test_full_plan_and_failed_save_report_without_network(self):
@@ -128,7 +132,7 @@ class QuizGeneratorTest(unittest.TestCase):
                 uri="https://example.test/source", title="근거"
             ))]
         ))]
-        response.text = "SUPPORTED: YES\nANSWER_CORRECT: YES\nEXPLANATION_SAFE: YES"
+        response.text = "SUPPORTED: YES\nANSWER_CORRECT: YES\nEXPLANATION_SAFE: YES\nTOPIC_ALLOWED: YES"
         candidate = quiz()
         review = lambda: generator.verify_quiz(
             client, candidate, "역사", "ox", publication_difficulty="easy"

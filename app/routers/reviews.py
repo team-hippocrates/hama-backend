@@ -12,6 +12,7 @@ from app.schemas.review import (
     ReviewSubmitRequest,
     ReviewSubmitResponse
 )
+from app.services.quiz_presentation import shuffle_quiz_options
 
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ router = APIRouter(
         "현재 로그인한 사용자가 복습해야 하는 퀴즈 목록을 조회합니다.\n\n"
         "- 로그인한 사용자만 조회할 수 있습니다.\n"
         "- 한국 시간(Asia/Seoul)을 기준으로 복습 일정을 확인합니다.\n"
-        "- 최초 정답일 기준 0일, 3일, 7일, 14일, 30일에 복습합니다.\n"
+        "- 최초 정답일 기준 3일, 7일, 14일, 30일에 복습 일정을 생성합니다.\n"
         "- 오늘 복습해야 하는 문제와 이전에 완료하지 못한 문제를 반환합니다.\n"
         "- 이미 복습을 완료한 일정은 제외합니다.\n"
         "- 난이도(easy, medium, hard)로 복습 대상을 필터링할 수 있습니다.\n"
@@ -44,10 +45,17 @@ def get_due_reviews(
     user=Depends(get_current_user)
 ):
     try:
-        return supabase.rpc(
+        result = supabase.rpc(
             "get_due_reviews",
             {"p_user_id": str(user.id), "p_difficulty": difficulty}
         ).execute().data
+        return {
+            **result,
+            "reviews": [
+                {**item, "quiz": shuffle_quiz_options(item["quiz"])}
+                for item in result["reviews"]
+            ],
+        }
 
     except Exception:
         logger.exception("복습 대상 조회 중 오류 발생")
